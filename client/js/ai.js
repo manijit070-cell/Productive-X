@@ -32,6 +32,7 @@ export function initAI() {
   let hasUserGesture = Boolean(typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive);
   let detachGestureListeners = null;
   let conversationPhase = 'idle'; // 'idle' | 'listening_command' | 'processing' | 'speaking' | 'grace_wait' | 'grace_listening' | 'asking_help' | 'awaiting_help_reply' | 'listening_help_reply'
+  let sessionLanguage = 'en';
   let recognition = null;
   let manualVoiceTimeout = null;
   let graceTimeout = null;
@@ -40,11 +41,83 @@ export function initAI() {
   let speechTimeout = null;
   let speechSafetyTimeout = null;
   let currentUtterance = null;
+  let currentAudioUrl = null;
+  let activeSpeechToken = 0;
+  let activeAudioRecorder = null;
+  let isAudioRecording = false;
   let restartTimeout = null;
   let typewriterInterval = null;
+  const sageAudio = typeof Audio !== 'undefined' ? new Audio() : null;
   const GRACE_WAIT_MS = 2000;
   const HELP_REPLY_TIMEOUT_MS = 3000;
   const MIC_RESTART_DELAY_MS = 150;
+
+  const LOCALIZED_HELP_PROMPTS = {
+    en: 'Do you need any other help?',
+    hi: 'क्या आपको कोई और मदद चाहिए?',
+    es: '¿Necesitas alguna otra ayuda?',
+    fr: "Avez-vous besoin d'autre chose ?",
+    de: 'Brauchst du noch weitere Hilfe?',
+    pt: 'Precisa de mais alguma ajuda?',
+    ar: 'هل تحتاج إلى أي مساعدة أخرى؟',
+    ja: '他に何かお手伝いできることはありますか？',
+    ko: '다른 도움이 필요하신가요?',
+    zh: '还需要其他帮助吗？',
+    it: 'Hai bisogno di altro aiuto?',
+    bn: 'আপনার কি আর কোনো সাহায্য লাগবে?',
+    ta: 'உங்களுக்கு வேறு ஏதாவது உதவி தேவையா?',
+    te: 'మీకు ఇంకేమైనా సహాయం కావాలా?',
+    mr: 'तुम्हाला आणखी काही मदत हवी आहे का?'
+  };
+
+  const LOCALIZED_GOODBYES = {
+    en: 'Goodbye!',
+    hi: 'अलविदा!',
+    es: '¡Adiós!',
+    fr: 'Au revoir !',
+    de: 'Auf Wiedersehen!',
+    pt: 'Tchau!',
+    ar: 'مع السلامة!',
+    ja: 'さようなら！',
+    ko: '안녕히 가세요!',
+    zh: '再见！',
+    it: 'Arrivederci!',
+    bn: 'বিদায়!',
+    ta: 'போய் வருகிறேன்!',
+    te: 'వీడ్కోలు!',
+    mr: 'निरोप घेतो!'
+  };
+
+  function getLocalizedPhrase(map, lang) {
+    const code = String(lang || 'en').toLowerCase().split('-')[0];
+    return map[code] || map.en;
+  }
+
+  function stopSpeechPlayback() {
+    activeSpeechToken++;
+    if (currentUtterance) {
+      currentUtterance.onstart = null;
+      currentUtterance.onend = null;
+      currentUtterance.onerror = null;
+      currentUtterance = null;
+    }
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    if (sageAudio) {
+      sageAudio.onended = null;
+      sageAudio.onerror = null;
+      try {
+        sageAudio.pause();
+        sageAudio.removeAttribute('src');
+        sageAudio.load();
+      } catch (_) {}
+    }
+    if (currentAudioUrl) {
+      try { URL.revokeObjectURL(currentAudioUrl); } catch (_) {}
+      currentAudioUrl = null;
+    }
+  }
 
   let wakeWordEnabled = localStorage.getItem('sage_wakeword_enabled') !== 'false';
   let voiceMuted = localStorage.getItem('sage_voice_muted') === 'true';
@@ -182,23 +255,246 @@ export function initAI() {
     return /^(?:good\s*bye|bye(?:\s+bye)?|see\s+(?:you|ya)|take\s+care|good\s*night|catch\s+you\s+later|talk\s+to\s+you\s+later|have\s+a\s+(?:great|good|wonderful|nice)\s+(?:day|evening|night|one))\b/i.test(norm);
   }
 
+  function canRecordAudio() {
+    return Boolean(
+      typeof navigator !== 'undefined' &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === 'function' &&
+      typeof window.MediaRecorder !== 'undefined'
+    );
+  }
+
+  function stopAudioCapture({ discard = true } = {}) {
+    if (!activeAudioRecorder) return;
+    const ctrl = activeAudioRecorder;
+    activeAudioRecorder = null;
+    isAudioRecording = false;
+    ctrl.stop(discard);
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const result = String(reader.result || '');
+        const comma = result.indexOf(',');
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('Failed to encode audio'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function startActiveAudioCapture({
+    maxWaitForSpeechMs = 8000,
+    onSpeechDetected = null,
+    onSilenceTimeout = null
+  } = {}) {
+    if (!canRecordAudio() || isSpeaking || isSubmitting) return false;
+    stopAudioCapture({ discard: true });
+
+    try {
+      recognition?.abort();
+    } catch (_) {}
+
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (_) {
+      return false;
+    }
+
+    if (isSpeaking || isSubmitting || conversationPhase === 'idle') {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
+
+    isAudioRecording = true;
+    const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    const selectedMime = mimeCandidates.find((m) => {
+      try { return window.MediaRecorder.isTypeSupported(m); } catch (_) { return false; }
+    }) || '';
+
+    const recorder = selectedMime
+      ? new window.MediaRecorder(stream, { mimeType: selectedMime })
+      : new window.MediaRecorder(stream);
+
+    const chunks = [];
+    let stopped = false;
+    let discardCapture = false;
+    let heardSpeech = false;
+    let consecutiveSpeechFrames = 0;
+    let silenceMs = 0;
+    let elapsedMs = 0;
+    let ambientSamples = [];
+    let speechThreshold = 0.02;
+    let audioCtx = null;
+    let vadInterval = null;
+    let maxCapTimeout = null;
+
+    const cleanupResources = () => {
+      clearInterval(vadInterval);
+      clearTimeout(maxCapTimeout);
+      try { audioCtx?.close(); } catch (_) {}
+      stream.getTracks().forEach((t) => t.stop());
+    };
+
+    const stopFn = (discard = false) => {
+      if (stopped) return;
+      stopped = true;
+      discardCapture = discard;
+      isAudioRecording = false;
+      clearInterval(vadInterval);
+      clearTimeout(maxCapTimeout);
+      try {
+        if (recorder.state !== 'inactive') recorder.stop();
+        else cleanupResources();
+      } catch (_) {
+        cleanupResources();
+      }
+    };
+
+    activeAudioRecorder = { stop: stopFn };
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+
+    recorder.onstop = async () => {
+      cleanupResources();
+      if (activeAudioRecorder?.stop === stopFn) {
+        activeAudioRecorder = null;
+      }
+      isAudioRecording = false;
+
+      if (discardCapture || !heardSpeech || chunks.length === 0) {
+        return;
+      }
+
+      const finalMime = recorder.mimeType || selectedMime || 'audio/webm';
+      const blob = new Blob(chunks, { type: finalMime });
+      if (blob.size < 400) return;
+
+      try {
+        const audioBase64 = await blobToBase64(blob);
+        submitAudioCommand(audioBase64, finalMime);
+      } catch (_) {
+        resetVoiceSession();
+      }
+    };
+
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        audioCtx = new AudioCtx();
+        const src = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const data = new Float32Array(analyser.fftSize);
+
+        vadInterval = setInterval(() => {
+          if (stopped) return;
+          elapsedMs += 50;
+          analyser.getFloatTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+          const rms = Math.sqrt(sum / data.length);
+
+          if (!heardSpeech && ambientSamples.length < 3) {
+            ambientSamples.push(rms);
+            const avg = ambientSamples.reduce((a, b) => a + b, 0) / ambientSamples.length;
+            speechThreshold = Math.min(0.06, Math.max(0.015, avg * 2.4));
+          }
+
+          if (!heardSpeech) {
+            if (rms > speechThreshold) {
+              consecutiveSpeechFrames++;
+              if (consecutiveSpeechFrames >= 2) {
+                heardSpeech = true;
+                silenceMs = 0;
+                onSpeechDetected?.();
+                showOverlay('Listening...', 'listening', true);
+              }
+            } else {
+              consecutiveSpeechFrames = 0;
+            }
+
+            if (!heardSpeech && elapsedMs >= maxWaitForSpeechMs) {
+              stopFn(true);
+              onSilenceTimeout?.();
+            }
+          } else {
+            if (rms < speechThreshold * 0.85) {
+              silenceMs += 50;
+              if (silenceMs >= 1100) {
+                stopFn(false);
+              }
+            } else {
+              silenceMs = 0;
+            }
+          }
+        }, 50);
+      }
+    } catch (_) {
+      // Fallback: stop after window if AudioContext fails
+      setTimeout(() => {
+        if (!stopped && !heardSpeech) {
+          stopFn(true);
+          onSilenceTimeout?.();
+        }
+      }, maxWaitForSpeechMs);
+    }
+
+    maxCapTimeout = setTimeout(() => {
+      if (!stopped) stopFn(!heardSpeech);
+    }, Math.max(maxWaitForSpeechMs + 1000, 12000));
+
+    recorder.start(200);
+    return true;
+  }
+
   function resetVoiceSession() {
     wakeWordTriggered = false;
     manualVoice = false;
     isVoiceSession = false;
     conversationPhase = 'idle';
     clearConversationTimers();
+    stopAudioCapture({ discard: true });
     if (!isListening && micBtn) micBtn.style.color = 'var(--text-muted)';
     hideOverlay();
   }
 
   function activateListeningMode(durationMs = 9000, promptText = 'Listening... speak your command') {
     clearConversationTimers();
+    stopAudioCapture({ discard: true });
     isVoiceSession = true;
     manualVoice = true;
     conversationPhase = 'listening_command';
     if (micBtn) micBtn.style.color = 'var(--success-color)';
     showOverlay(promptText, 'listening');
+
+    if (canRecordAudio()) {
+      startActiveAudioCapture({
+        maxWaitForSpeechMs: durationMs,
+        onSpeechDetected: () => {
+          clearTimeout(manualVoiceTimeout);
+        },
+        onSilenceTimeout: () => {
+          if (conversationPhase === 'listening_command') {
+            resetVoiceSession();
+            scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+          }
+        }
+      }).then((started) => {
+        if (!started && conversationPhase === 'listening_command') {
+          scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+          manualVoiceTimeout = setTimeout(resetVoiceSession, durationMs);
+        }
+      });
+      return;
+    }
+
     manualVoiceTimeout = setTimeout(() => {
       resetVoiceSession();
     }, durationMs);
@@ -206,13 +502,13 @@ export function initAI() {
 
   function scheduleRecognitionRestart(delayMs = 450) {
     const shouldKeepListening = wakeWordEnabled || manualVoice || wakeWordTriggered || isVoiceSession;
-    if (!SpeechRecognitionCtor || !shouldKeepListening || isSpeaking || isSubmitting || window.hasMicPermissionError) {
+    if (!SpeechRecognitionCtor || !shouldKeepListening || isSpeaking || isSubmitting || isAudioRecording || window.hasMicPermissionError) {
       return;
     }
     clearTimeout(restartTimeout);
     restartTimeout = setTimeout(() => {
       const stillShouldListen = wakeWordEnabled || manualVoice || wakeWordTriggered || isVoiceSession;
-      if (isListening || isSpeaking || isSubmitting || !stillShouldListen || window.hasMicPermissionError) return;
+      if (isListening || isSpeaking || isSubmitting || isAudioRecording || !stillShouldListen || window.hasMicPermissionError) return;
       try {
         recognition.start();
       } catch (_) {
@@ -229,13 +525,33 @@ export function initAI() {
     conversationPhase = 'awaiting_help_reply';
     if (micBtn) micBtn.style.color = 'var(--success-color)';
     showOverlay(null, 'listening');
-    scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
 
-    noReplyTimeout = setTimeout(() => {
+    const onTimeout = () => {
       if (conversationPhase === 'awaiting_help_reply') {
         resetVoiceSession();
+        scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
       }
-    }, HELP_REPLY_TIMEOUT_MS + MIC_RESTART_DELAY_MS);
+    };
+
+    if (canRecordAudio()) {
+      startActiveAudioCapture({
+        maxWaitForSpeechMs: HELP_REPLY_TIMEOUT_MS,
+        onSpeechDetected: () => {
+          clearTimeout(noReplyTimeout);
+          conversationPhase = 'listening_help_reply';
+        },
+        onSilenceTimeout: onTimeout
+      }).then((started) => {
+        if (!started && conversationPhase === 'awaiting_help_reply') {
+          scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+          noReplyTimeout = setTimeout(onTimeout, HELP_REPLY_TIMEOUT_MS + MIC_RESTART_DELAY_MS);
+        }
+      });
+      return;
+    }
+
+    scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+    noReplyTimeout = setTimeout(onTimeout, HELP_REPLY_TIMEOUT_MS + MIC_RESTART_DELAY_MS);
   }
 
   function startGraceWait() {
@@ -245,14 +561,13 @@ export function initAI() {
     conversationPhase = 'grace_wait';
     if (micBtn) micBtn.style.color = 'var(--success-color)';
     showOverlay(null, 'listening');
-    scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
 
-    graceTimeout = setTimeout(() => {
+    const askHelp = () => {
       if (conversationPhase !== 'grace_wait') return;
-      const helpPrompt = 'Do you need any other help?';
+      const helpPrompt = getLocalizedPhrase(LOCALIZED_HELP_PROMPTS, sessionLanguage);
       conversationPhase = 'asking_help';
       manualVoice = false;
-      if (voiceMuted || !('speechSynthesis' in window)) {
+      if (voiceMuted) {
         showOverlay(helpPrompt, 'listening');
         startHelpReplyWindow();
         return;
@@ -260,8 +575,28 @@ export function initAI() {
       isSpeaking = true;
       try { recognition?.abort(); } catch (_) {}
       showOverlay(helpPrompt, 'speaking');
-      speakContent(helpPrompt, { mode: 'help_prompt', followUp: false, isVoice: true });
-    }, GRACE_WAIT_MS + MIC_RESTART_DELAY_MS);
+      speakContent(helpPrompt, { mode: 'help_prompt', followUp: false, isVoice: true, language: sessionLanguage });
+    };
+
+    if (canRecordAudio()) {
+      startActiveAudioCapture({
+        maxWaitForSpeechMs: GRACE_WAIT_MS,
+        onSpeechDetected: () => {
+          clearTimeout(graceTimeout);
+          conversationPhase = 'grace_listening';
+        },
+        onSilenceTimeout: askHelp
+      }).then((started) => {
+        if (!started && conversationPhase === 'grace_wait') {
+          scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+          graceTimeout = setTimeout(askHelp, GRACE_WAIT_MS + MIC_RESTART_DELAY_MS);
+        }
+      });
+      return;
+    }
+
+    scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+    graceTimeout = setTimeout(askHelp, GRACE_WAIT_MS + MIC_RESTART_DELAY_MS);
   }
 
   // Toggle Chat Panel
@@ -292,8 +627,8 @@ export function initAI() {
     muteToggleBtn.onclick = () => {
       voiceMuted = !voiceMuted;
       localStorage.setItem('sage_voice_muted', String(voiceMuted));
-      if (voiceMuted && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      if (voiceMuted) {
+        stopSpeechPlayback();
         isSpeaking = false;
         hideOverlay();
       }
@@ -330,6 +665,22 @@ export function initAI() {
     });
   });
 
+  function submitAudioCommand(audioBase64, audioMimeType) {
+    clearConversationTimers();
+    const fromHelpReply = conversationPhase === 'awaiting_help_reply' || conversationPhase === 'listening_help_reply';
+    const fromGraceWait = conversationPhase === 'grace_wait' || conversationPhase === 'grace_listening';
+
+    wakeWordTriggered = false;
+    manualVoice = false;
+    isSubmitting = true;
+    conversationPhase = 'processing';
+
+    if (botIcon) botIcon.classList.add('ai-processing');
+    showOverlay('Thinking...', 'processing');
+
+    processCommand('', true, { audioBase64, audioMimeType, fromHelpReply, fromGraceWait });
+  }
+
   function submitVoiceCommand(cmd) {
     const cleaned = String(cmd || '').trim();
     clearConversationTimers();
@@ -355,11 +706,11 @@ export function initAI() {
       }
       isSpeaking = true;
       try { recognition?.abort(); } catch (_) {}
-      const byeMsg = 'Goodbye!';
+      const byeMsg = getLocalizedPhrase(LOCALIZED_GOODBYES, sessionLanguage);
       appendChatMessage('user', cleaned);
       appendChatMessage('assistant', byeMsg);
       showOverlay(byeMsg, 'speaking');
-      speakContent(byeMsg, { mode: 'farewell', followUp: false, isVoice: true });
+      speakContent(byeMsg, { mode: 'farewell', followUp: false, isVoice: true, language: sessionLanguage });
       return;
     }
 
@@ -517,18 +868,13 @@ export function initAI() {
       micBtn.onclick = () => {
         hasUserGesture = true;
         window.hasMicPermissionError = false;
-        if (currentUtterance) {
-          currentUtterance.onstart = null;
-          currentUtterance.onend = null;
-          currentUtterance.onerror = null;
-        }
-        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        stopSpeechPlayback();
         isSpeaking = false;
         if (botIcon) botIcon.classList.remove('ai-speaking');
         activateListeningMode();
         playBeep();
         showToast('Listening... speak your command!', 'success');
-        if (!isListening) {
+        if (!canRecordAudio() && !isListening) {
           try {
             recognition.start();
           } catch (_) {
@@ -593,20 +939,71 @@ export function initAI() {
     });
   }
 
-  async function processCommand(commandText, fromVoice) {
+  async function processCommand(commandText, fromVoice, audioOptions = null) {
     isSubmitting = true;
     isVoiceSession = Boolean(fromVoice);
-    appendChatMessage('user', commandText);
+
+    const hasAudioPayload = Boolean(audioOptions && audioOptions.audioBase64);
+    let userMsgEl = null;
+    if (!hasAudioPayload) {
+      appendChatMessage('user', commandText);
+    }
 
     const loadingId = 'loading-' + Date.now();
     appendChatMessage('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Processing...', loadingId, true);
 
     try {
-      const res = await api.sendAiCommand(commandText, chatHistory);
+      const requestHistory = [...chatHistory];
+      if (audioOptions?.fromHelpReply) {
+        requestHistory.push({
+          role: 'assistant',
+          content: getLocalizedPhrase(LOCALIZED_HELP_PROMPTS, sessionLanguage)
+        });
+      }
+
+      const res = hasAudioPayload
+        ? await api.sendAiCommand('', requestHistory, {
+            audioBase64: audioOptions.audioBase64,
+            audioMimeType: audioOptions.audioMimeType
+          })
+        : await api.sendAiCommand(commandText, requestHistory);
+
       document.getElementById(loadingId)?.remove();
       if (botIcon) botIcon.classList.remove('ai-processing');
 
       if (res.success && res.data) {
+        if (res.data.emptyAudio) {
+          if (audioOptions?.fromHelpReply) {
+            resetVoiceSession();
+            scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+          } else if (audioOptions?.fromGraceWait) {
+            conversationPhase = 'grace_wait';
+            const helpPrompt = getLocalizedPhrase(LOCALIZED_HELP_PROMPTS, sessionLanguage);
+            conversationPhase = 'asking_help';
+            if (voiceMuted) {
+              showOverlay(helpPrompt, 'listening');
+              startHelpReplyWindow();
+            } else {
+              isSpeaking = true;
+              showOverlay(helpPrompt, 'speaking');
+              speakContent(helpPrompt, { mode: 'help_prompt', followUp: false, isVoice: true, language: sessionLanguage });
+            }
+          } else {
+            resetVoiceSession();
+            scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+          }
+          return;
+        }
+
+        const effectiveCommand = String(res.data.transcript || commandText || '').trim();
+        if (hasAudioPayload && effectiveCommand) {
+          userMsgEl = appendChatMessage('user', effectiveCommand);
+        }
+
+        if (res.data.language) {
+          sessionLanguage = String(res.data.language).toLowerCase().split('-')[0] || 'en';
+        }
+
         const { action, payload, actions, message, endSession } = res.data;
         const aiMessage = message || (payload && payload.message);
         const actionList = Array.isArray(actions) && actions.length > 0
@@ -614,11 +1011,22 @@ export function initAI() {
           : [{ action, payload }];
         const hasEditFitness = actionList.some(item => item.action === 'EDIT_FITNESS');
         const primaryAction = actionList[0]?.action || action;
-        const isFarewell = Boolean(endSession) || isFarewellCommand(commandText) || (primaryAction === 'CHAT' && looksLikeFarewellReply(aiMessage));
+        const isFarewell = Boolean(endSession)
+          || isFarewellCommand(effectiveCommand)
+          || (audioOptions?.fromHelpReply && isDeclineReply(effectiveCommand))
+          || (primaryAction === 'CHAT' && looksLikeFarewellReply(aiMessage));
 
-        chatHistory.push({ role: 'user', content: commandText });
+        if (effectiveCommand) {
+          chatHistory.push({ role: 'user', content: effectiveCommand });
+        }
         if (aiMessage) chatHistory.push({ role: 'assistant', content: aiMessage });
         if (chatHistory.length > 12) chatHistory = chatHistory.slice(-12);
+
+        if (audioOptions?.fromHelpReply && primaryAction === 'CHAT' && isDeclineReply(effectiveCommand)) {
+          resetVoiceSession();
+          scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+          return;
+        }
 
         if (aiMessage) {
           appendChatMessage('assistant', aiMessage);
@@ -627,7 +1035,8 @@ export function initAI() {
             speakContent(aiMessage, {
               mode: isFarewell ? 'farewell' : 'response',
               followUp: !hasEditFitness && !isFarewell,
-              isVoice: Boolean(fromVoice)
+              isVoice: Boolean(fromVoice),
+              language: sessionLanguage
             });
           } else if (isFarewell) {
             resetVoiceSession();
@@ -651,6 +1060,7 @@ export function initAI() {
       }
     } catch (e) {
       document.getElementById(loadingId)?.remove();
+      if (userMsgEl) userMsgEl.remove?.();
       if (botIcon) botIcon.classList.remove('ai-processing');
       appendChatMessage('assistant', 'Error: ' + e.message);
       resetVoiceSession();
@@ -752,7 +1162,7 @@ export function initAI() {
     if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
   }
 
-  function speakContent(text, { mode = 'response', followUp = true, isVoice = isVoiceSession } = {}) {
+  function speakContent(text, { mode = 'response', followUp = true, isVoice = isVoiceSession, language = sessionLanguage } = {}) {
     const cleanText = String(text || '').replace(/<[^>]*>?/gm, '').trim();
     if (!cleanText) return;
 
@@ -795,7 +1205,7 @@ export function initAI() {
         return;
       }
 
-      if (cleanText.endsWith('?')) {
+      if (cleanText.endsWith('?') || cleanText.endsWith('？')) {
         activateListeningMode(9000, null);
         scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
         return;
@@ -804,7 +1214,7 @@ export function initAI() {
       startGraceWait();
     };
 
-    if (voiceMuted || !('speechSynthesis' in window)) {
+    if (voiceMuted) {
       if (mode === 'farewell') {
         overlayHideTimeout = setTimeout(resetVoiceSession, 1200);
       } else if (isVoice && followUp && mode !== 'help_prompt') {
@@ -817,39 +1227,80 @@ export function initAI() {
       return;
     }
 
-    if (currentUtterance) {
-      currentUtterance.onstart = null;
-      currentUtterance.onend = null;
-      currentUtterance.onerror = null;
-    }
-    window.speechSynthesis.cancel();
-
-    currentUtterance = new SpeechSynthesisUtterance(cleanText);
-    currentUtterance.lang = 'en-US';
-    conversationPhase = mode === 'help_prompt' ? 'asking_help' : 'speaking';
+    stopSpeechPlayback();
+    const speechToken = activeSpeechToken;
+    conversationPhase = mode === 'help_prompt' ? 'asking_help' : (mode === 'farewell' ? 'farewell' : 'speaking');
     isSpeaking = true;
 
-    currentUtterance.onstart = () => {
-      isSpeaking = true;
-      if (botIcon) botIcon.classList.add('ai-speaking');
-    };
-    currentUtterance.onend = finishSpeaking;
-    currentUtterance.onerror = finishSpeaking;
-
-    clearTimeout(speechSafetyTimeout);
-    speechSafetyTimeout = setTimeout(finishSpeaking, Math.max(8000, cleanText.length * 90 + 3000));
-
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length > 0) {
-      const savedVoiceName = localStorage.getItem('ai_preferred_voice');
-      let selected = savedVoiceName ? voices.find(v => v.name === savedVoiceName) : null;
-      if (!selected) {
-        selected = voices.find(v => v.lang.includes('en') && (v.name.includes('Google') || v.name.includes('Natural') || v.name.includes('Samantha')));
+    const speakWithBrowserFallback = () => {
+      if (speechToken !== activeSpeechToken || finished) return;
+      if (!('speechSynthesis' in window)) {
+        finishSpeaking();
+        return;
       }
-      if (selected) currentUtterance.voice = selected;
+
+      currentUtterance = new SpeechSynthesisUtterance(cleanText);
+      const langCode = String(language || 'en').toLowerCase().split('-')[0];
+      currentUtterance.lang = langCode === 'en' ? 'en-US' : langCode;
+
+      currentUtterance.onstart = () => {
+        isSpeaking = true;
+        if (botIcon) botIcon.classList.add('ai-speaking');
+      };
+      currentUtterance.onend = finishSpeaking;
+      currentUtterance.onerror = finishSpeaking;
+
+      clearTimeout(speechSafetyTimeout);
+      speechSafetyTimeout = setTimeout(finishSpeaking, Math.max(8000, cleanText.length * 90 + 3000));
+
+      const voices = window.speechSynthesis.getVoices();
+      if (voices.length > 0) {
+        const savedVoiceName = localStorage.getItem('ai_preferred_voice');
+        let selected = langCode === 'en' && savedVoiceName
+          ? voices.find(v => v.name === savedVoiceName)
+          : null;
+        if (!selected) {
+          selected = voices.find(v => v.lang.toLowerCase().startsWith(langCode) && (v.name.includes('Google') || v.name.includes('Natural') || v.name.includes('Microsoft')));
+        }
+        if (!selected) {
+          selected = voices.find(v => v.lang.toLowerCase().startsWith(langCode));
+        }
+        if (selected) currentUtterance.voice = selected;
+      }
+
+      window.speechSynthesis.speak(currentUtterance);
+    };
+
+    const preferredVoice = localStorage.getItem('ai_preferred_voice') || 'en-US-EmmaMultilingualNeural';
+    if (sageAudio && typeof api.synthesizeSpeech === 'function') {
+      clearTimeout(speechSafetyTimeout);
+      speechSafetyTimeout = setTimeout(finishSpeaking, Math.max(12000, cleanText.length * 110 + 4500));
+
+      api.synthesizeSpeech(cleanText, language, preferredVoice)
+        .then(async (blob) => {
+          if (speechToken !== activeSpeechToken || finished) return;
+          currentAudioUrl = URL.createObjectURL(blob);
+          sageAudio.src = currentAudioUrl;
+          sageAudio.onended = () => {
+            if (currentAudioUrl) {
+              try { URL.revokeObjectURL(currentAudioUrl); } catch (_) {}
+              currentAudioUrl = null;
+            }
+            finishSpeaking();
+          };
+          sageAudio.onerror = () => {
+            speakWithBrowserFallback();
+          };
+          if (botIcon) botIcon.classList.add('ai-speaking');
+          await sageAudio.play();
+        })
+        .catch(() => {
+          speakWithBrowserFallback();
+        });
+      return;
     }
 
-    window.speechSynthesis.speak(currentUtterance);
+    speakWithBrowserFallback();
   }
 }
 
@@ -857,50 +1308,67 @@ export function initAI() {
 function initVoiceSettings() {
   const select = document.getElementById('ai-voice-select');
   const testBtn = document.getElementById('btn-test-voice');
-  if (!select || !testBtn || !('speechSynthesis' in window)) return;
+  if (!select || !testBtn) return;
 
-  function populateVoices() {
-    let voices = window.speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'));
-    const allowed = ['google', 'microsoft', 'siri', 'samantha', 'alex', 'daniel', 'karen', 'moira', 'rishi', 'tessa'];
-    voices = voices.filter(v => v.default || allowed.some(p => v.name.toLowerCase().includes(p)));
+  const fallbackVoices = [
+    { id: 'en-US-EmmaMultilingualNeural', label: 'Emma — Natural Multilingual (Female)' },
+    { id: 'en-US-AndrewMultilingualNeural', label: 'Andrew — Natural Multilingual (Male)' },
+    { id: 'en-US-AvaMultilingualNeural', label: 'Ava — Expressive Multilingual (Female)' },
+    { id: 'en-US-BrianMultilingualNeural', label: 'Brian — Warm Multilingual (Male)' },
+    { id: 'en-IN-NeerjaNeural', label: 'Neerja — Indian English (Female)' },
+    { id: 'en-IN-PrabhatNeural', label: 'Prabhat — Indian English (Male)' }
+  ];
 
-    if (voices.length === 0) return;
-
+  function renderVoiceOptions(voiceList) {
     select.innerHTML = '';
     const seen = new Set();
-    voices.forEach((v) => {
-      if (!seen.has(v.name)) {
-        seen.add(v.name);
+    voiceList.forEach((v) => {
+      if (!seen.has(v.id)) {
+        seen.add(v.id);
         const option = document.createElement('option');
-        option.value = v.name;
-        option.textContent = `${v.name} (${v.lang})`;
+        option.value = v.id;
+        option.textContent = v.label;
         select.appendChild(option);
       }
     });
-
-    const savedVoice = localStorage.getItem('ai_preferred_voice');
-    if (savedVoice && seen.has(savedVoice)) {
+    const savedVoice = localStorage.getItem('ai_preferred_voice') || 'en-US-EmmaMultilingualNeural';
+    if (seen.has(savedVoice)) {
       select.value = savedVoice;
     }
   }
 
-  populateVoices();
-  if (window.speechSynthesis.onvoiceschanged !== undefined) {
-    window.speechSynthesis.onvoiceschanged = populateVoices;
+  renderVoiceOptions(fallbackVoices);
+  if (api.token && typeof api.getAiVoices === 'function') {
+    api.getAiVoices()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data?.voices) && res.data.voices.length > 0) {
+          renderVoiceOptions(res.data.voices);
+        }
+      })
+      .catch(() => {});
   }
 
   select.onchange = () => {
     localStorage.setItem('ai_preferred_voice', select.value);
   };
 
-  testBtn.onclick = () => {
-    const utterance = new SpeechSynthesisUtterance('Hello, I am Sage. How can I assist you today?');
-    const voices = window.speechSynthesis.getVoices();
-    const selectedVoice = voices.find(v => v.name === select.value);
-    if (selectedVoice) {
-      utterance.voice = selectedVoice;
+  testBtn.onclick = async () => {
+    const sampleText = 'Hello, I am Sage. Speak to me in any language and I will reply naturally.';
+    try {
+      if (typeof api.synthesizeSpeech === 'function') {
+        const blob = await api.synthesizeSpeech(sampleText, 'en', select.value);
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audio.onended = () => URL.revokeObjectURL(url);
+        await audio.play();
+        return;
+      }
+    } catch (_) {}
+
+    if ('speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(sampleText);
+      window.speechSynthesis.speak(utterance);
     }
-    window.speechSynthesis.speak(utterance);
   };
 }
 

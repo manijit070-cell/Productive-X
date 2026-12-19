@@ -32,7 +32,7 @@ const limiter = rateLimit({
 });
 app.use('/api', limiter);
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(cors());
 
 // Express 5-safe NoSQL injection sanitizer (mutates object keys in-place without reassigning req.query)

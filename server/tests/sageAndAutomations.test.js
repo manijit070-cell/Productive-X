@@ -5,6 +5,7 @@ const path = require('node:path');
 
 const { _helpers: aiHelpers } = require('../controllers/aiController');
 const { _helpers: autoHelpers } = require('../controllers/automationController');
+const { resolveEdgeVoice, inferLanguageFromText } = require('../utils/tts');
 
 test('detectWakeWord detects Sage variants accurately without substring false positives', async () => {
   const wakewordSource = fs.readFileSync(path.resolve(__dirname, '../../client/js/wakeword.js'), 'utf8');
@@ -176,4 +177,16 @@ test('automationController matchesTrigger enforces schedule, daily deduplication
   };
   assert.equal(autoHelpers.matchesTrigger(taskAuto, 'task_completed', { title: 'Buy groceries' }), false);
   assert.equal(autoHelpers.matchesTrigger(taskAuto, 'task_completed', { title: 'Deploy production build' }), true);
+});
+
+test('tts resolveEdgeVoice and inferLanguageFromText select natural voices per language and gender', () => {
+  assert.equal(inferLanguageFromText('नमस्ते सेज'), 'hi');
+  assert.equal(inferLanguageFromText('مرحبا'), 'ar');
+  assert.equal(inferLanguageFromText('Hello Sage'), 'en');
+
+  assert.equal(resolveEdgeVoice('en', 'en-US-EmmaMultilingualNeural'), 'en-US-EmmaMultilingualNeural');
+  assert.equal(resolveEdgeVoice('hi', 'en-US-EmmaMultilingualNeural'), 'hi-IN-SwaraNeural');
+  assert.equal(resolveEdgeVoice('hi', 'en-US-AndrewMultilingualNeural'), 'hi-IN-MadhurNeural');
+  assert.equal(resolveEdgeVoice('es', 'en-US-EmmaMultilingualNeural'), 'es-ES-ElviraNeural');
+  assert.equal(resolveEdgeVoice('fr', 'en-US-AndrewMultilingualNeural'), 'fr-FR-HenriNeural');
 });

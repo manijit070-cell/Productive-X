@@ -118,7 +118,23 @@ class ApiService {
   editFitnessPlan(prompt) { return this.request('/fitness/edit', 'POST', { prompt }); }
 
   // Global AI
-  sendAiCommand(command, history = []) { return this.request('/ai/command', 'POST', { command, history }); }
+  sendAiCommand(command, history = [], extra = {}) {
+    return this.request('/ai/command', 'POST', { command, history, ...extra });
+  }
+  getAiVoices() {
+    return this.request('/ai/voices', 'GET');
+  }
+  async synthesizeSpeech(text, language = null, voice = null) {
+    const response = await fetch(`${API_URL}/ai/tts`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ text, language, voice })
+    });
+    if (!response.ok) {
+      throw new Error(`TTS failed (${response.status})`);
+    }
+    return response.blob();
+  }
 
   // Automations
   getAutomations() { return this.request('/automations'); }

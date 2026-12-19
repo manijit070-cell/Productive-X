@@ -1,4 +1,5 @@
 const { GEMINI_MODELS, getGeminiClient } = require('../utils/gemini');
+const { CURATED_VOICES, inferLanguageFromText, synthesizeSpeechBuffer } = require('../utils/tts');
 const Habit = require('../models/Habit');
 const Task = require('../models/Task');
 const Goal = require('../models/Goal');
@@ -497,21 +498,32 @@ async function executeSingleAction(action, payload = {}, userId) {
 
 exports.processCommand = async (req, res) => {
   try {
-    const { command, history = [] } = req.body;
+    const { command, history = [], audioBase64, audioMimeType } = req.body;
     const userId = req.user._id;
 
-    if (!command || typeof command !== 'string' || !command.trim()) {
+    const hasAudio = typeof audioBase64 === 'string' && audioBase64.trim().length > 0;
+    const hasText = typeof command === 'string' && command.trim().length > 0;
+
+    if (!hasAudio && !hasText) {
       return res.status(400).json({ success: false, message: 'No command provided' });
     }
 
-    const trimmedCommand = command.trim();
+    if (hasAudio && audioBase64.length > 2 * 1024 * 1024) {
+      return res.status(400).json({ success: false, message: 'Voice clip is too large.' });
+    }
+
+    let trimmedCommand = hasText ? command.trim() : '';
     const context = await buildWorkspaceContext(userId);
     const ai = getGeminiClient();
+
+    if (hasAudio && !ai) {
+      return res.status(400).json({ success: false, message: 'Voice language auto-detection requires GEMINI_API_KEY.' });
+    }
 
     let responseJSON = null;
 
     if (ai) {
-      const systemPrompt = `You are "Sage", an elite AI productivity assistant and automation engine for ProductiveX.
+      const systemPrompt = `You are "Sage", an elite multilingual AI productivity assistant and automation engine for ProductiveX.
 Current workspace state for this user:
 - Pending Tasks (${context.pendingTasksCount}): ${context.pendingTaskTitles.join(', ') || 'None'}
 - Active Goals: ${context.goals.join(', ') || 'None'}
@@ -520,21 +532,27 @@ Current workspace state for this user:
 - Notes count: ${context.notesCount}
 - Automations (${context.automations.length}): ${context.automations.map(a => `${a.name} [${a.triggerType}->${a.actionType}, ${a.enabled ? 'ON' : 'OFF'}]`).join('; ') || 'None'}
 
-CRITICAL RULE: Always emit the actual action object(s) in "actions" whenever the user asks to navigate, create, complete, log, start, or automate something. Never reply with CHAT alone when an action is requested.
+CRITICAL RULES:
+1. Auto-detect the user's spoken or written language and return its ISO-639-1 code in "language" (e.g. "en", "hi", "es", "fr", "de", "ar", "ja", "ko", "pt", "zh", "bn", "ta", "te", "mr").
+2. ALWAYS write "message" in the EXACT same language (and natural conversational script/style) that the user used.
+3. Always emit the actual action object(s) in "actions" whenever the user asks to navigate, create, complete, log, start, or automate something. Never reply with CHAT alone when an action is requested.
+4. ${hasAudio ? 'If the user provided audio, transcribe it verbatim into "transcript". If the audio is silent or unintelligible noise with no real speech, set "transcript": "", "emptyAudio": true, "message": "", "actions": [{"action":"CHAT","payload":{}}].' : ''}
 
 Respond with a STRICT JSON object:
 {
+  ${hasAudio ? '"transcript": "exact transcription of what the user said",' : ''}
+  "language": "en",
   "actions": [
     {
       "action": "NAVIGATE" | "ADD_TASK" | "COMPLETE_TASK" | "ADD_HABIT" | "CHECKIN_HABIT" | "ADD_GOAL" | "UPDATE_GOAL" | "ADD_EXPENSE" | "ADD_NOTE" | "START_POMODORO" | "PAUSE_POMODORO" | "RESET_POMODORO" | "SET_THEME" | "CREATE_AUTOMATION" | "LIST_AUTOMATIONS" | "EDIT_FITNESS" | "CHAT",
       "payload": {}
     }
   ],
-  "message": "Concise, helpful conversational reply.",
-  "endSession": false
+  "message": "Concise, helpful conversational reply in the user's exact language.",
+  "endSession": false${hasAudio ? ',\n  "emptyAudio": false' : ''}
 }
 
-Set "endSession": true ONLY when the user is saying goodbye, dismissing you, or ending the conversation (e.g., "bye", "goodbye", "see you", "that's all", "I'm done", "you can go"). Otherwise false.
+Set "endSession": true whenever the user is declining further help (e.g. "no", "no thanks", "nahi", "no gracias", "non merci"), saying goodbye, or dismissing you in any language (e.g. "bye", "goodbye", "alvida", "see you", "that's all", "I'm done", "you can go"). Otherwise false.
 
 Payload schemas:
 - NAVIGATE: { "tab": "dashboard"|"tasks"|"expenses"|"goals"|"habits"|"notes"|"pomodoro"|"fitness"|"settings" }
@@ -563,7 +581,19 @@ Payload schemas:
           }
         });
       }
-      contents.push({ role: 'user', parts: [{ text: trimmedCommand }] });
+
+      if (hasAudio) {
+        const cleanMime = String(audioMimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+        contents.push({
+          role: 'user',
+          parts: [
+            { inlineData: { mimeType: cleanMime, data: audioBase64.trim() } },
+            { text: trimmedCommand ? `Hint/context: ${trimmedCommand}` : 'Transcribe this voice command, detect its language, and respond in that language.' }
+          ]
+        });
+      } else {
+        contents.push({ role: 'user', parts: [{ text: trimmedCommand }] });
+      }
 
       for (const modelName of GEMINI_MODELS) {
         try {
@@ -585,6 +615,26 @@ Payload schemas:
       }
     }
 
+    if (hasAudio && (!responseJSON || responseJSON.emptyAudio || !String(responseJSON.transcript || '').trim())) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          action: 'CHAT',
+          payload: {},
+          actions: [],
+          transcript: '',
+          language: responseJSON?.language || 'en',
+          message: '',
+          emptyAudio: true,
+          endSession: false
+        }
+      });
+    }
+
+    if (hasAudio && responseJSON?.transcript) {
+      trimmedCommand = String(responseJSON.transcript).trim();
+    }
+
     if (!responseJSON) {
       responseJSON = parseCommandLocally(trimmedCommand, context);
     }
@@ -596,7 +646,7 @@ Payload schemas:
     const normalizedActions = rawActions.map(normalizeAiActionItem);
 
     // If Gemini returned CHAT for something local NLU clearly recognizes as an action, rescue it
-    if (normalizedActions.length === 1 && normalizedActions[0].action === 'CHAT') {
+    if (normalizedActions.length === 1 && normalizedActions[0].action === 'CHAT' && !responseJSON.endSession) {
       const localCheck = parseCommandLocally(trimmedCommand, context);
       if (localCheck.action && localCheck.action !== 'CHAT') {
         normalizedActions[0] = normalizeAiActionItem({ action: localCheck.action, payload: localCheck.payload });
@@ -614,6 +664,8 @@ Payload schemas:
       responseJSON.endSession ||
       (primary.action === 'CHAT' && isFarewellMessage(trimmedCommand))
     );
+    const detectedLanguage = String(responseJSON.language || '').trim().toLowerCase().split('-')[0]
+      || inferLanguageFromText(responseJSON.message || trimmedCommand);
 
     res.status(200).json({
       success: true,
@@ -621,6 +673,8 @@ Payload schemas:
         action: primary.action,
         payload: primary.payload,
         actions: executedActions,
+        transcript: trimmedCommand,
+        language: detectedLanguage || 'en',
         message: responseJSON.message || 'Done!',
         endSession
       }
@@ -629,6 +683,34 @@ Payload schemas:
     console.error('AI Controller Error:', error);
     res.status(500).json({ success: false, message: 'Server Error: ' + error.message });
   }
+};
+
+exports.synthesizeVoice = async (req, res) => {
+  try {
+    const { text, language, voice } = req.body || {};
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      return res.status(400).json({ success: false, message: 'No text provided for TTS.' });
+    }
+
+    const { buffer, voice: resolvedVoice, contentType } = await synthesizeSpeechBuffer(text, { language, voice });
+    res.set({
+      'Content-Type': contentType,
+      'Content-Length': buffer.length,
+      'X-Sage-Voice': resolvedVoice,
+      'Cache-Control': 'no-store'
+    });
+    res.send(buffer);
+  } catch (error) {
+    console.error('TTS Synthesis Error:', error.message);
+    res.status(502).json({ success: false, message: 'Neural TTS unavailable: ' + error.message });
+  }
+};
+
+exports.listVoices = (req, res) => {
+  res.status(200).json({
+    success: true,
+    data: { voices: CURATED_VOICES }
+  });
 };
 
 exports._helpers = {
