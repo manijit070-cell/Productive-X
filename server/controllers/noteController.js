@@ -1,5 +1,14 @@
 const Note = require('../models/Note');
 
+function pickNoteFields(body) {
+  const allowed = ['title', 'content', 'isPinned', 'colorLabel', 'category'];
+  const fields = {};
+  for (const key of allowed) {
+    if (body[key] !== undefined) fields[key] = body[key];
+  }
+  return fields;
+}
+
 exports.getNotes = async (req, res) => {
   try {
     const notes = await Note.find({ user: req.user._id }).sort({ isPinned: -1, updatedAt: -1 });
@@ -11,11 +20,13 @@ exports.getNotes = async (req, res) => {
 
 exports.createNote = async (req, res) => {
   try {
-    req.body.user = req.user._id;
-    const note = await Note.create(req.body);
+    const fields = pickNoteFields(req.body);
+    fields.user = req.user._id;
+    const note = await Note.create(fields);
     res.status(201).json({ success: true, data: note });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -26,11 +37,13 @@ exports.updateNote = async (req, res) => {
     if (note.user.toString() !== req.user._id.toString()) {
       return res.status(401).json({ success: false, message: 'Not authorized' });
     }
-    req.body.updatedAt = Date.now();
-    note = await Note.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const updates = pickNoteFields(req.body);
+    updates.updatedAt = Date.now();
+    note = await Note.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     res.json({ success: true, data: note });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -44,6 +57,7 @@ exports.deleteNote = async (req, res) => {
     await note.deleteOne();
     res.json({ success: true, data: {} });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = error.name === 'CastError' ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };

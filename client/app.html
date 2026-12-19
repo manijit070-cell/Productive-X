@@ -53,7 +53,7 @@
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       background-clip: text;
-      text-fill-color: transparent;
+      color: transparent;
       letter-spacing: -1px;
       text-shadow: 0 10px 30px rgba(139, 92, 246, 0.3);
       transition: transform 0.3s ease;
@@ -676,6 +676,75 @@
             </div>
           </div>
 
+          <!-- Sage Automations & Smart Routines -->
+          <div id="sage-automations-section" class="card glass" style="margin-top: 2rem;">
+            <div class="flex justify-between items-center" style="margin-bottom: 1.25rem; flex-wrap: wrap; gap: 1rem;">
+              <div>
+                <h3 style="display: flex; align-items: center; gap: 0.5rem;">
+                  <i class="fa-solid fa-wand-magic-sparkles" style="color: var(--primary-color);"></i>
+                  Sage Automations & Routines
+                </h3>
+                <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 0.25rem;">
+                  Run actions automatically on schedules or workspace events — or say "Sage, create an automation..."
+                </p>
+              </div>
+              <div class="flex gap-2" style="flex-wrap: wrap;">
+                <button class="btn btn-secondary btn-sm" id="btn-auto-template-morning"><i class="fa-solid fa-sun"></i> + Morning Plan</button>
+                <button class="btn btn-secondary btn-sm" id="btn-auto-template-budget"><i class="fa-solid fa-shield-halved"></i> + Budget Guard</button>
+                <button class="btn btn-primary btn-sm" id="btn-toggle-auto-form"><i class="fa-solid fa-plus"></i> New Rule</button>
+              </div>
+            </div>
+
+            <form id="automation-create-form" style="display: none; padding: 1.25rem; border: 1px solid var(--card-border); border-radius: 12px; margin-bottom: 1.5rem; background: var(--btn-secondary-bg);">
+              <div class="grid grid-cols-2 gap-3">
+                <div class="form-group" style="margin-bottom: 0.75rem;">
+                  <label class="form-label">Automation Name</label>
+                  <input type="text" id="auto-name" class="form-control" required placeholder="e.g. Morning Focus Setup">
+                </div>
+                <div class="form-group" style="margin-bottom: 0.75rem;">
+                  <label class="form-label">When This Happens (Trigger)</label>
+                  <select id="auto-trigger" class="form-control">
+                    <option value="schedule">Daily Schedule (Time)</option>
+                    <option value="app_opened">First App Open of Day</option>
+                    <option value="task_completed">Task Completed</option>
+                    <option value="habit_checked_in">Habit Checked In</option>
+                    <option value="expense_added">Expense Added</option>
+                    <option value="pomodoro_completed">Pomodoro Focus Finished</option>
+                    <option value="goal_reached">Goal Reached 100%</option>
+                  </select>
+                </div>
+                <div class="form-group" id="auto-time-group" style="margin-bottom: 0.75rem;">
+                  <label class="form-label">Daily Time (HH:MM)</label>
+                  <input type="time" id="auto-time" class="form-control" value="09:00">
+                </div>
+                <div class="form-group" id="auto-amount-group" style="margin-bottom: 0.75rem; display: none;">
+                  <label class="form-label">Minimum Expense Amount (₹)</label>
+                  <input type="number" id="auto-min-amount" class="form-control" value="500" min="0">
+                </div>
+                <div class="form-group" style="margin-bottom: 0.75rem;">
+                  <label class="form-label">Do This (Action)</label>
+                  <select id="auto-action" class="form-control">
+                    <option value="ADD_TASK">Create Task</option>
+                    <option value="ADD_NOTE">Create Note</option>
+                    <option value="START_POMODORO">Start Pomodoro Timer</option>
+                    <option value="NOTIFY">Show Notification</option>
+                  </select>
+                </div>
+                <div class="form-group" style="margin-bottom: 0.75rem;">
+                  <label class="form-label" id="auto-payload-label">Task / Note Title or Message</label>
+                  <input type="text" id="auto-payload-text" class="form-control" required placeholder="e.g. Review top 3 priorities">
+                </div>
+              </div>
+              <div class="flex justify-end gap-2" style="margin-top: 0.5rem;">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-auto-form">Cancel</button>
+                <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-check"></i> Save Automation</button>
+              </div>
+            </form>
+
+            <div id="automations-list" class="grid grid-cols-2 gap-3">
+              <div style="color: var(--text-muted); font-size: 0.9rem;">Loading automations...</div>
+            </div>
+          </div>
 
         </section>
 
@@ -689,7 +758,7 @@
             </div>
             <div class="form-group flex justify-between items-center">
               <label class="form-label" style="margin: 0; font-size: 1rem; color: var(--text-main);">Email Notifications</label>
-              <input type="checkbox" checked style="width: 20px; height: 20px;">
+              <input type="checkbox" id="notifications-toggle" checked style="width: 20px; height: 20px;">
             </div>
             <hr style="border: 0; border-top: 1px solid var(--card-border); margin: 2rem 0;">
             <h3 style="margin-bottom: 1rem;">AI Assistant</h3>
@@ -707,10 +776,10 @@
             <h3 style="margin-bottom: 1rem;">Data Management</h3>
             <div class="flex gap-2">
               <button class="btn btn-primary" id="btn-export-fitness"><i class="fa-solid fa-file-csv"></i> Export Fitness History</button>
-              <button class="btn btn-secondary" onclick="window.customAlert('Database backup initiated')"><i class="fa-solid fa-database"></i> Backup</button>
+              <button class="btn btn-secondary" id="btn-backup-data"><i class="fa-solid fa-database"></i> Backup</button>
             </div>
             <div style="margin-top: 2rem;">
-              <button class="btn btn-danger" onclick="window.customConfirm('Are you sure you want to delete your account?').then(res => { if(res) window.customAlert('Account deleted.'); })"><i class="fa-solid fa-trash"></i> Delete Account</button>
+              <button class="btn btn-danger" id="btn-delete-account"><i class="fa-solid fa-trash"></i> Delete Account</button>
             </div>
           </div>
         </section>
@@ -739,8 +808,25 @@
   
   <div id="ai-chat-panel">
     <div id="ai-chat-header">
-      <span>Sage</span>
-      <i class="fa-solid fa-times" id="btn-close-chat" style="cursor: pointer;"></i>
+      <span>Sage AI</span>
+      <div class="ai-header-actions">
+        <button id="btn-toggle-wakeword" class="ai-icon-btn active" title="Toggle 'Hey Sage' Wake Word">
+          <i class="fa-solid fa-ear-listen"></i> <span id="wakeword-status-label">Wake ON</span>
+        </button>
+        <button id="btn-toggle-mute" class="ai-icon-btn" title="Mute/Unmute Voice Response">
+          <i class="fa-solid fa-volume-high"></i>
+        </button>
+        <button id="btn-clear-chat" class="ai-icon-btn" title="Clear Conversation">
+          <i class="fa-solid fa-trash-can"></i>
+        </button>
+        <i class="fa-solid fa-times" id="btn-close-chat" style="cursor: pointer; margin-left: 0.25rem;"></i>
+      </div>
+    </div>
+    <div class="ai-quick-prompts" id="ai-quick-prompts">
+      <button type="button" class="ai-quick-chip" data-cmd="Give me my daily briefing">Daily Briefing</button>
+      <button type="button" class="ai-quick-chip" data-cmd="Start a 25 minute focus timer">25m Focus</button>
+      <button type="button" class="ai-quick-chip" data-cmd="List my automations">Automations</button>
+      <button type="button" class="ai-quick-chip" data-cmd="Open tasks">Open Tasks</button>
     </div>
     <div id="ai-chat-messages">
       <!-- Chat messages go here -->
@@ -749,7 +835,7 @@
       <button id="ai-chat-mic" style="background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 0 10px;" title="Start Voice Recognition">
         <i class="fa-solid fa-microphone"></i>
       </button>
-      <input type="text" id="ai-chat-input" placeholder="Ask about your plan...">
+      <input type="text" id="ai-chat-input" placeholder="Say 'Hey Sage' or type a command...">
       <button id="ai-chat-send"><i class="fa-solid fa-paper-plane"></i></button>
     </div>
   </div>

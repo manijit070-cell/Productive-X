@@ -1,8 +1,8 @@
 import { api } from './api.js';
 import { showToast } from './components/ui.js';
+import { detectWakeWord, isCancelCommand } from './wakeword.js';
 
 export function initAI() {
-  // UI Elements
   const botIcon = document.getElementById('ai-chat-bot-icon');
   const chatPanel = document.getElementById('ai-chat-panel');
   const closeChat = document.getElementById('btn-close-chat');
@@ -11,327 +11,453 @@ export function initAI() {
   const chatInput = document.getElementById('ai-chat-input');
   const messagesDiv = document.getElementById('ai-chat-messages');
   const micBtn = document.getElementById('ai-chat-mic');
+  const wakeToggleBtn = document.getElementById('btn-toggle-wakeword');
+  const wakeStatusLabel = document.getElementById('wakeword-status-label');
+  const muteToggleBtn = document.getElementById('btn-toggle-mute');
+  const clearChatBtn = document.getElementById('btn-clear-chat');
+  const siriOverlay = document.getElementById('siri-overlay');
+  const siriText = document.getElementById('siri-text');
+
+  const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   let isListening = false;
   let manualVoice = false;
   let isSpeaking = false;
+  let isSubmitting = false;
   let wakeWordTriggered = false;
   let recognition = null;
   let manualVoiceTimeout = null;
-  let currentUtterance = null; // Fix Chrome GC bug for speech synthesis
+  let speechTimeout = null;
+  let currentUtterance = null;
   let restartTimeout = null;
-  const WAKE_WORDS = ['sage', 'page', 'stage', 'cage', 'gauge', 'say'];
+  let typewriterInterval = null;
+
+  let wakeWordEnabled = localStorage.getItem('sage_wakeword_enabled') !== 'false';
+  let voiceMuted = localStorage.getItem('sage_voice_muted') === 'true';
+  let chatHistory = [];
+
+  function syncHeaderButtons() {
+    if (wakeToggleBtn) {
+      wakeToggleBtn.classList.toggle('active', wakeWordEnabled);
+    }
+    if (wakeStatusLabel) {
+      wakeStatusLabel.textContent = wakeWordEnabled ? 'Wake ON' : 'Wake OFF';
+    }
+    if (muteToggleBtn) {
+      muteToggleBtn.classList.toggle('active', !voiceMuted);
+      muteToggleBtn.innerHTML = voiceMuted
+        ? '<i class="fa-solid fa-volume-xmark"></i>'
+        : '<i class="fa-solid fa-volume-high"></i>';
+    }
+  }
+  syncHeaderButtons();
+
+  function addWelcomeMessageIfEmpty() {
+    if (messagesDiv && messagesDiv.children.length === 0) {
+      appendChatMessage(
+        'assistant',
+        'Hi! I am Sage. Say "Hey Sage" or type a command — I can manage tasks, habits, goals, expenses, notes, Pomodoro, fitness, and automations.'
+      );
+    }
+  }
 
   function playBeep() {
     try {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContext) return;
-      const ctx = new AudioContext();
-      
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+
       function playTone(freq, startTime, duration) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.connect(gain);
         gain.connect(ctx.destination);
-        
-        osc.type = 'triangle'; 
+        osc.type = 'triangle';
         osc.frequency.setValueAtTime(freq, startTime);
-        
+
         gain.gain.setValueAtTime(0, startTime);
-        // Reduced volume (0.03) for a softer tone, faster attack (0.03s)
-        gain.gain.linearRampToValueAtTime(0.03, startTime + 0.03); 
-        
-        const holdEnd = Math.max(startTime + 0.03, startTime + duration - 0.2);
+        gain.gain.linearRampToValueAtTime(0.03, startTime + 0.03);
+        const holdEnd = Math.max(startTime + 0.03, startTime + duration - 0.15);
         gain.gain.setValueAtTime(0.03, holdEnd);
         gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-        
+
         osc.start(startTime);
         osc.stop(startTime + duration);
       }
 
       const now = ctx.currentTime;
-      // Faster arpeggio and shorter ringing duration (shorter sound overall)
-      playTone(261.63, now, 0.3);        // C4
-      playTone(329.63, now + 0.05, 0.3); // E4
-      playTone(392.00, now + 0.10, 0.3); // G4
-      playTone(493.88, now + 0.15, 0.4); // B4
-    } catch(e) {}
+      playTone(329.63, now, 0.22);
+      playTone(440.00, now + 0.06, 0.22);
+      playTone(523.25, now + 0.12, 0.28);
+      setTimeout(() => { try { ctx.close(); } catch (_) {} }, 600);
+    } catch (_) {}
   }
-
-  function activateListeningMode() {
-    manualVoice = true;
-    if (micBtn) micBtn.style.color = 'var(--success-color)';
-    showOverlay("Listening...", 'listening'); // Show animation instantly on mobile
-    clearTimeout(manualVoiceTimeout);
-    manualVoiceTimeout = setTimeout(() => {
-      manualVoice = false;
-      if (!isListening && micBtn) micBtn.style.color = 'var(--text-muted)';
-      hideOverlay();
-    }, 8000);
-  }
-
-  const siriOverlay = document.getElementById('siri-overlay');
-  const siriText = document.getElementById('siri-text');
-
-  let typewriterInterval = null;
 
   function showOverlay(text, state = 'listening') {
     if (!siriOverlay) return;
     siriOverlay.className = `active ${state}`;
-    
+
     if (text && siriText) {
       clearInterval(typewriterInterval);
-      
       if (state === 'speaking') {
         siriText.textContent = '';
         const words = text.split(' ');
         let i = 0;
-        
         typewriterInterval = setInterval(() => {
           if (i < words.length) {
             siriText.textContent += (i > 0 ? ' ' : '') + words[i];
-            siriText.scrollTop = siriText.scrollHeight; // Auto-scroll to the bottom
+            siriText.scrollTop = siriText.scrollHeight;
             i++;
           } else {
             clearInterval(typewriterInterval);
           }
-        }, 300); // 300ms per word approximates a normal speaking pace
+        }, 220);
       } else {
         siriText.textContent = text;
       }
     }
   }
-  
+
   function hideOverlay() {
     if (siriOverlay) siriOverlay.className = '';
     clearInterval(typewriterInterval);
   }
 
+  function resetVoiceSession() {
+    wakeWordTriggered = false;
+    manualVoice = false;
+    clearTimeout(manualVoiceTimeout);
+    clearTimeout(speechTimeout);
+    if (!isListening && micBtn) micBtn.style.color = 'var(--text-muted)';
+    hideOverlay();
+  }
+
+  function activateListeningMode(durationMs = 9000) {
+    manualVoice = true;
+    if (micBtn) micBtn.style.color = 'var(--success-color)';
+    showOverlay('Listening... speak your command', 'listening');
+    clearTimeout(manualVoiceTimeout);
+    manualVoiceTimeout = setTimeout(() => {
+      resetVoiceSession();
+    }, durationMs);
+  }
+
+  function scheduleRecognitionRestart(delayMs = 450) {
+    if (!SpeechRecognitionCtor || !wakeWordEnabled || isSpeaking || isSubmitting || window.hasMicPermissionError) {
+      return;
+    }
+    clearTimeout(restartTimeout);
+    restartTimeout = setTimeout(() => {
+      if (isListening || isSpeaking || isSubmitting || !wakeWordEnabled || window.hasMicPermissionError) return;
+      try {
+        recognition.start();
+      } catch (_) {
+        initSpeechEngine();
+        try { recognition.start(); } catch (_) {}
+      }
+    }, delayMs);
+  }
+
   // Toggle Chat Panel
   if (botIcon) {
     botIcon.onclick = () => {
-      chatPanel.style.display = chatPanel.style.display === 'flex' ? 'none' : 'flex';
-      bubbleMsg.style.display = 'none';
-      if (chatPanel.style.display === 'flex') scrollToBottom();
+      const opening = chatPanel.style.display !== 'flex';
+      chatPanel.style.display = opening ? 'flex' : 'none';
+      if (bubbleMsg) bubbleMsg.style.display = 'none';
+      if (opening) {
+        addWelcomeMessageIfEmpty();
+        scrollToBottom();
+      }
     };
   }
   if (closeChat) {
-    closeChat.onclick = () => chatPanel.style.display = 'none';
+    closeChat.onclick = () => { chatPanel.style.display = 'none'; };
   }
 
-  // --- Voice Recognition Setup ---
+  if (clearChatBtn) {
+    clearChatBtn.onclick = () => {
+      chatHistory = [];
+      if (messagesDiv) messagesDiv.innerHTML = '';
+      addWelcomeMessageIfEmpty();
+    };
+  }
+
+  if (muteToggleBtn) {
+    muteToggleBtn.onclick = () => {
+      voiceMuted = !voiceMuted;
+      localStorage.setItem('sage_voice_muted', String(voiceMuted));
+      if (voiceMuted && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        isSpeaking = false;
+        hideOverlay();
+      }
+      syncHeaderButtons();
+      showToast(voiceMuted ? 'Sage voice muted' : 'Sage voice unmuted');
+    };
+  }
+
+  if (wakeToggleBtn) {
+    wakeToggleBtn.onclick = () => {
+      wakeWordEnabled = !wakeWordEnabled;
+      localStorage.setItem('sage_wakeword_enabled', String(wakeWordEnabled));
+      syncHeaderButtons();
+
+      if (!wakeWordEnabled) {
+        resetVoiceSession();
+        clearTimeout(restartTimeout);
+        try { recognition?.abort(); } catch (_) {}
+        showToast('Wake word paused (use mic button anytime)');
+      } else if (SpeechRecognitionCtor) {
+        window.hasMicPermissionError = false;
+        scheduleRecognitionRestart(150);
+        showToast('Wake word "Hey Sage" enabled');
+      }
+    };
+  }
+
+  // Quick Prompt Chips
+  document.querySelectorAll('.ai-quick-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const cmd = chip.getAttribute('data-cmd');
+      if (cmd) processCommand(cmd, false);
+    });
+  });
+
+  function submitVoiceCommand(cmd) {
+    const cleaned = String(cmd || '').trim();
+    clearTimeout(speechTimeout);
+    clearTimeout(manualVoiceTimeout);
+
+    if (!cleaned) {
+      activateListeningMode();
+      return;
+    }
+
+    if (isCancelCommand(cleaned)) {
+      resetVoiceSession();
+      showToast('Sage listening cancelled');
+      return;
+    }
+
+    wakeWordTriggered = false;
+    manualVoice = false;
+    isSubmitting = true;
+
+    if (botIcon) botIcon.classList.add('ai-processing');
+    showOverlay(cleaned, 'processing');
+
+    try { recognition.abort(); } catch (_) {}
+    processCommand(cleaned, true);
+  }
+
   function initSpeechEngine() {
+    if (!SpeechRecognitionCtor) return;
+
     if (recognition) {
       recognition.onend = null;
       recognition.onerror = null;
       recognition.onresult = null;
-      try { recognition.abort(); } catch(e){}
+      try { recognition.abort(); } catch (_) {}
     }
 
-    recognition = new webkitSpeechRecognition();
-    recognition.continuous = false; // Fixes Android Chrome text duplication bug
-    recognition.interimResults = true; // Enable real-time transcript
+    recognition = new SpeechRecognitionCtor();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
     recognition.lang = 'en-US';
 
     recognition.onstart = () => {
       isListening = true;
-      botIcon.style.boxShadow = '0 0 20px rgba(52, 211, 153, 0.6)'; // Green glow when engine active
+      if (botIcon) botIcon.style.boxShadow = '0 0 20px rgba(52, 211, 153, 0.6)';
+      if (micBtn && (manualVoice || wakeWordTriggered)) {
+        micBtn.style.color = 'var(--success-color)';
+      }
     };
 
-    let speechTimeout = null;
-
     recognition.onresult = (event) => {
-      if (isSpeaking) return; // Prevent AI from listening to its own voice
-      
-      let transcript = "";
+      if (isSpeaking || isSubmitting) return;
+
+      let transcript = '';
       let isFinal = false;
 
       for (let i = event.resultIndex; i < event.results.length; ++i) {
         transcript += event.results[i][0].transcript;
         if (event.results[i].isFinal) isFinal = true;
       }
-      
-      transcript = transcript.trim().toLowerCase();
-      let foundWakeWord = WAKE_WORDS.find(w => transcript.includes(w));
-      
-      if (foundWakeWord && !wakeWordTriggered) {
-        wakeWordTriggered = true;
+
+      transcript = transcript.trim();
+      if (!transcript) return;
+
+      const wakeResult = detectWakeWord(transcript);
+
+      if (wakeResult.matched && (wakeWordEnabled || manualVoice)) {
+        if (!wakeWordTriggered) {
+          wakeWordTriggered = true;
+          playBeep();
+        }
         activateListeningMode();
-        playBeep(); // Instant feedback when wake word is caught
-      } else if (foundWakeWord && wakeWordTriggered) {
-         activateListeningMode();
       }
 
-      function submitCommand(cmd) {
-        if (cmd.length > 0) {
-          wakeWordTriggered = false; // Reset for next sentence
-          manualVoice = false;
-          clearTimeout(manualVoiceTimeout);
-          clearTimeout(speechTimeout);
-          
-          if (botIcon) botIcon.classList.add('ai-processing');
-          showOverlay(cmd, 'processing');
-          
-          try { recognition.abort(); } catch(e){} // Stop mic to avoid noise
-          processCommand(cmd, true);
-        } else {
-          activateListeningMode();
-        }
-      }
-
-      // Wake word or manual check
       if (manualVoice || wakeWordTriggered) {
-        let command = transcript;
-        
-        if (foundWakeWord) {
-          const wakeIndex = transcript.indexOf(foundWakeWord);
-          command = transcript.substring(wakeIndex + foundWakeWord.length).trim();
-        }
-        
-        showOverlay(command || "Listening...", 'listening');
+        const command = wakeResult.matched ? wakeResult.command : transcript;
+        showOverlay(command || 'Listening...', 'listening');
 
+        clearTimeout(speechTimeout);
         if (isFinal) {
-          submitCommand(command);
-        } else {
-          // Auto-submit after 2 seconds of silence for mobile browsers where isFinal is unreliable
-          clearTimeout(speechTimeout);
           if (command.length > 0) {
-            speechTimeout = setTimeout(() => submitCommand(command), 2000);
+            submitVoiceCommand(command);
+          } else {
+            // User said only "Hey Sage" — keep listening window active for next utterance
+            activateListeningMode();
           }
+        } else if (command.length > 0) {
+          // Auto-submit after 1.6s of silence for browsers where isFinal lags
+          speechTimeout = setTimeout(() => submitVoiceCommand(command), 1600);
         }
       }
     };
 
     recognition.onerror = (event) => {
-      if (event.error !== 'aborted') {
+      if (event.error !== 'aborted' && event.error !== 'no-speech') {
         console.error('Speech recognition error:', event.error);
       }
-      if (event.error === 'not-allowed' || event.error === 'audio-capture') {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'audio-capture') {
         isListening = false;
         window.hasMicPermissionError = true;
-        clearTimeout(restartTimeout); // Fatal error, do not restart
+        clearTimeout(restartTimeout);
+        resetVoiceSession();
       }
     };
 
     recognition.onend = () => {
       isListening = false;
-      botIcon.style.boxShadow = '';
-      if (micBtn) micBtn.style.color = 'var(--text-muted)';
-      
-      // If the AI is currently talking, DO NOT restart the mic (avoids feedback loop)
-      if (isSpeaking) return;
+      if (botIcon) botIcon.style.boxShadow = '';
+      if (micBtn && !manualVoice && !wakeWordTriggered) {
+        micBtn.style.color = 'var(--text-muted)';
+      }
 
-      clearTimeout(restartTimeout);
-      restartTimeout = setTimeout(() => {
-        try { 
-          recognition.start(); 
-        } catch(e) {
-          // If start fails due to invalid state, recreate engine
-          initSpeechEngine();
-          try { recognition.start(); } catch(e2){}
-        }
-      }, 500);
+      if (manualVoice || wakeWordTriggered) {
+        // Re-open mic right away to capture follow-up after wake word
+        clearTimeout(restartTimeout);
+        restartTimeout = setTimeout(() => {
+          if (!isListening && !isSpeaking && !isSubmitting && !window.hasMicPermissionError) {
+            try { recognition.start(); } catch (_) {
+              initSpeechEngine();
+              try { recognition.start(); } catch (_) {}
+            }
+          }
+        }, 180);
+      } else {
+        scheduleRecognitionRestart(450);
+      }
     };
   }
 
-  if ('webkitSpeechRecognition' in window) {
+  if (SpeechRecognitionCtor) {
+    window.hasMicPermissionError = false;
     initSpeechEngine();
 
-    // Manual start override via mic button
     if (micBtn) {
       micBtn.onclick = () => {
+        window.hasMicPermissionError = false;
         activateListeningMode();
+        playBeep();
         showToast('Listening... speak your command!', 'success');
         if (!isListening) {
-          try { 
-            recognition.start(); 
-          } catch(e){
-            console.error(e);
+          try {
+            recognition.start();
+          } catch (_) {
+            initSpeechEngine();
+            try { recognition.start(); } catch (_) {}
           }
         }
       };
     }
 
-    // Start engine (might fail if no user gesture)
-    try { 
-      recognition.start(); 
-      if (micBtn) micBtn.style.color = 'var(--success-color)';
-    } catch(e){}
+    if (wakeWordEnabled) {
+      try {
+        recognition.start();
+      } catch (_) {}
 
-    // Browser security blocks mic on load. We start it on the very first click/keypress anywhere on the site.
-    const startOnInteraction = () => {
-      if (!isListening) {
-        try { 
-          recognition.start(); 
-          if (micBtn) micBtn.style.color = 'var(--success-color)';
-        } catch(e){}
-      }
-      document.removeEventListener('click', startOnInteraction);
-      document.removeEventListener('keydown', startOnInteraction);
-      document.removeEventListener('touchstart', startOnInteraction);
-    };
-    
-    document.addEventListener('click', startOnInteraction);
-    document.addEventListener('keydown', startOnInteraction);
-    document.addEventListener('touchstart', startOnInteraction, {passive: true});
-    
-    window.hasMicPermissionError = false;
-    
-    // Watchdog Pacemaker to ensure it NEVER stays dead
-    setInterval(() => {
-      if ('webkitSpeechRecognition' in window && !isListening && !isSpeaking && !window.hasMicPermissionError) {
-        try { 
-          recognition.start(); 
-        } catch(e) {
-          initSpeechEngine();
-          try { recognition.start(); } catch(e2){}
+      const startOnInteraction = () => {
+        if (wakeWordEnabled && !isListening && !isSpeaking && !window.hasMicPermissionError) {
+          try { recognition.start(); } catch (_) {}
         }
+        document.removeEventListener('click', startOnInteraction);
+        document.removeEventListener('keydown', startOnInteraction);
+        document.removeEventListener('touchstart', startOnInteraction);
+      };
+
+      document.addEventListener('click', startOnInteraction);
+      document.addEventListener('keydown', startOnInteraction);
+      document.addEventListener('touchstart', startOnInteraction, { passive: true });
+    }
+
+    // Watchdog pacemaker
+    setInterval(() => {
+      if (wakeWordEnabled && !isListening && !isSpeaking && !isSubmitting && !window.hasMicPermissionError) {
+        scheduleRecognitionRestart(100);
       }
     }, 5000);
   } else {
     console.warn('Speech recognition not supported in this browser.');
     if (micBtn) micBtn.style.display = 'none';
+    if (wakeToggleBtn) wakeToggleBtn.style.display = 'none';
   }
 
-  // --- Text Command Setup ---
+  // Text command handling
   const handleTextSubmit = () => {
     const text = chatInput.value.trim();
     if (!text) return;
     chatInput.value = '';
+    addWelcomeMessageIfEmpty();
     processCommand(text, false);
   };
 
   if (sendBtn) sendBtn.onclick = handleTextSubmit;
-  if (chatInput) chatInput.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') handleTextSubmit();
-  });
+  if (chatInput) {
+    chatInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') handleTextSubmit();
+    });
+  }
 
-  // --- Core Processing Logic ---
   async function processCommand(commandText, fromVoice) {
+    isSubmitting = true;
     appendChatMessage('user', commandText);
-    
+
     const loadingId = 'loading-' + Date.now();
-    appendChatMessage('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Processing...', loadingId);
+    appendChatMessage('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Processing...', loadingId, true);
 
     try {
-      const res = await api.sendAiCommand(commandText);
+      const res = await api.sendAiCommand(commandText, chatHistory);
       document.getElementById(loadingId)?.remove();
       if (botIcon) botIcon.classList.remove('ai-processing');
 
       if (res.success && res.data) {
-        const { action, payload, message } = res.data;
-        
-        let aiMessage = message || (payload && payload.message);
+        const { action, payload, actions, message } = res.data;
+        const aiMessage = message || (payload && payload.message);
+
+        chatHistory.push({ role: 'user', content: commandText });
+        if (aiMessage) chatHistory.push({ role: 'assistant', content: aiMessage });
+        if (chatHistory.length > 12) chatHistory = chatHistory.slice(-12);
+
         if (aiMessage) {
           appendChatMessage('assistant', aiMessage);
-          showOverlay(aiMessage, 'speaking'); // show text on overlay while speaking
-          speakContent(aiMessage);
+          if (fromVoice || !voiceMuted) {
+            showOverlay(aiMessage, 'speaking');
+            speakContent(aiMessage);
+          } else {
+            hideOverlay();
+          }
         } else {
-          hideOverlay(); // Hide overlay if nothing to speak
+          hideOverlay();
         }
 
-        // Execute action
-        executeAction(action, payload);
+        const actionList = Array.isArray(actions) && actions.length > 0
+          ? actions
+          : [{ action, payload }];
+
+        actionList.forEach(item => executeAction(item.action, item.payload || {}));
       } else {
         appendChatMessage('assistant', 'Sorry, I encountered an error.');
         hideOverlay();
@@ -341,87 +467,111 @@ export function initAI() {
       if (botIcon) botIcon.classList.remove('ai-processing');
       appendChatMessage('assistant', 'Error: ' + e.message);
       hideOverlay();
+    } finally {
+      isSubmitting = false;
+      if (!isSpeaking) {
+        scheduleRecognitionRestart(500);
+      }
     }
-    
-    if (isListening && botIcon) botIcon.style.boxShadow = '0 0 20px rgba(52, 211, 153, 0.6)';
   }
 
   function executeAction(action, payload) {
     if (action === 'NAVIGATE' && payload.tab) {
-      // Simulate click on nav item
-      const navItem = document.querySelector(`.nav-item[data-target="${payload.tab}"]`);
-      if (navItem) navItem.click();
-    } else if (action === 'ADD_HABIT') {
-      // If we are on habits tab, click refresh button (we need to trigger a reload)
-      const navItem = document.querySelector('.nav-item[data-target="habits"]');
-      if (navItem) navItem.click();
+      window.navigateToModule?.(payload.tab);
+    } else if (action === 'SET_THEME' && payload.theme) {
+      const current = document.documentElement.getAttribute('data-theme');
+      if (current !== payload.theme) {
+        document.getElementById('theme-toggle-btn')?.click();
+      }
+      showToast(`Switched to ${payload.theme} mode`);
+    } else if (action === 'ADD_HABIT' || action === 'CHECKIN_HABIT') {
+      window.navigateToModule?.('habits');
       setTimeout(() => {
         window.dispatchEvent(new CustomEvent('ai_refresh_habits'));
-      }, 500);
-      showToast('Habit Added!', 'success');
-    } else if (action === 'ADD_TASK') {
-      const navItem = document.querySelector('.nav-item[data-target="tasks"]');
-      if (navItem) navItem.click();
+        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
+      }, 300);
+      showToast(action === 'CHECKIN_HABIT' ? 'Habit checked in!' : 'Habit added!', 'success');
+    } else if (action === 'ADD_TASK' || action === 'COMPLETE_TASK') {
+      window.navigateToModule?.('tasks');
       setTimeout(() => {
         window.dispatchEvent(new CustomEvent('ai_refresh_tasks'));
-      }, 500);
-      showToast('Task Added!', 'success');
-    } else if (action === 'ADD_GOAL') {
-      const navItem = document.querySelector('.nav-item[data-target="goals"]');
-      if (navItem) navItem.click();
+        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
+      }, 300);
+      showToast(action === 'COMPLETE_TASK' ? 'Task completed!' : 'Task added!', 'success');
+    } else if (action === 'ADD_GOAL' || action === 'UPDATE_GOAL') {
+      window.navigateToModule?.('goals');
       setTimeout(() => {
         window.dispatchEvent(new CustomEvent('ai_refresh_goals'));
-      }, 500);
-      showToast('Goal Added!', 'success');
+        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
+      }, 300);
+      showToast(action === 'UPDATE_GOAL' ? 'Goal updated!' : 'Goal added!', 'success');
     } else if (action === 'ADD_EXPENSE') {
-      const navItem = document.querySelector('.nav-item[data-target="expenses"]');
-      if (navItem) navItem.click();
+      window.navigateToModule?.('expenses');
       setTimeout(() => {
         window.dispatchEvent(new CustomEvent('ai_refresh_expenses'));
-        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard')); // also refresh dashboard stats
-      }, 500);
-      showToast('Expense/Income Added!', 'success');
+        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
+      }, 300);
+      showToast('Transaction logged!', 'success');
+    } else if (action === 'ADD_NOTE') {
+      window.navigateToModule?.('notes');
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('ai_refresh_notes'));
+      }, 300);
+      showToast('Note saved!', 'success');
+    } else if (action === 'CREATE_AUTOMATION' || action === 'LIST_AUTOMATIONS') {
+      window.navigateToModule?.('fitness');
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('ai_refresh_automations'));
+      }, 300);
+      if (action === 'CREATE_AUTOMATION') showToast('Automation created!', 'success');
     } else if (action === 'START_POMODORO') {
-      const navItem = document.querySelector('.nav-item[data-target="pomodoro"]');
-      if (navItem) navItem.click();
-      window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: payload.minutes || null } }));
+      window.navigateToModule?.('pomodoro');
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: payload.minutes || null } }));
+      }, 150);
     } else if (action === 'PAUSE_POMODORO') {
       window.dispatchEvent(new CustomEvent('ai_pause_pomodoro'));
     } else if (action === 'RESET_POMODORO') {
       window.dispatchEvent(new CustomEvent('ai_reset_pomodoro'));
     } else if (action === 'EDIT_FITNESS') {
-      const navItem = document.querySelector('.nav-item[data-target="fitness"]');
-      if (navItem) navItem.click();
-      
+      window.navigateToModule?.('fitness');
+
       const loadingId = 'loading-' + Date.now();
-      appendChatMessage('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Consulting Sage...', loadingId);
+      appendChatMessage('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Consulting Sage...', loadingId, true);
       showOverlay('Consulting Sage...', 'speaking');
-      
-      api.editFitnessPlan(payload.prompt || "Change my plan").then(res => {
+
+      api.editFitnessPlan(payload.prompt || 'Change my plan').then(res => {
         document.getElementById(loadingId)?.remove();
         if (res.success && res.data && res.data.chatHistory) {
-           const history = res.data.chatHistory;
-           const lastMsg = history[history.length - 1].content;
-           appendChatMessage('assistant', lastMsg);
-           speakContent(lastMsg);
-           showOverlay(lastMsg, 'speaking');
-           window.dispatchEvent(new CustomEvent('ai_refresh_fitness')); 
+          const history = res.data.chatHistory;
+          const lastMsg = history[history.length - 1].content;
+          appendChatMessage('assistant', lastMsg);
+          speakContent(lastMsg);
+          showOverlay(lastMsg, 'speaking');
+          window.dispatchEvent(new CustomEvent('ai_refresh_fitness'));
         } else {
-           appendChatMessage('assistant', 'Sorry, I had trouble updating your fitness plan.');
-           hideOverlay();
+          appendChatMessage('assistant', 'Sorry, I had trouble updating your fitness plan.');
+          hideOverlay();
         }
-      }).catch(e => {
-         document.getElementById(loadingId)?.remove();
-         appendChatMessage('assistant', 'Network error reaching Sage.');
-         hideOverlay();
+      }).catch(() => {
+        document.getElementById(loadingId)?.remove();
+        appendChatMessage('assistant', 'Network error reaching Sage.');
+        hideOverlay();
       });
     }
   }
 
-  function appendChatMessage(role, content, id = null) {
+  function appendChatMessage(role, content, id = null, isRawHtml = false) {
     if (!messagesDiv) return;
-    const idAttr = id ? `id="${id}"` : '';
-    messagesDiv.insertAdjacentHTML('beforeend', `<div ${idAttr} class="chat-msg ${role}">${content}</div>`);
+    const msgEl = document.createElement('div');
+    if (id) msgEl.id = id;
+    msgEl.className = `chat-msg ${role}`;
+    if (isRawHtml) {
+      msgEl.innerHTML = content;
+    } else {
+      msgEl.textContent = content;
+    }
+    messagesDiv.appendChild(msgEl);
     scrollToBottom();
   }
 
@@ -430,71 +580,47 @@ export function initAI() {
   }
 
   function speakContent(text) {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel(); // cancel any ongoing speech
-    
-    // strip HTML tags
-    const cleanText = text.replace(/<[^>]*>?/gm, '');
+    if (voiceMuted || !('speechSynthesis' in window)) {
+      setTimeout(hideOverlay, 1500);
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const cleanText = String(text || '').replace(/<[^>]*>?/gm, '');
+    if (!cleanText) return;
+
     currentUtterance = new SpeechSynthesisUtterance(cleanText);
     currentUtterance.lang = 'en-US';
-    
+
     currentUtterance.onstart = () => {
       isSpeaking = true;
       if (botIcon) botIcon.classList.add('ai-speaking');
-      // Do not abort recognition on mobile as it cannot be restarted without a user gesture.
-      // We ignore the AI's own voice via the isSpeaking flag in onresult.
     };
-    currentUtterance.onend = () => {
-      isSpeaking = false;
-      if (botIcon) botIcon.classList.remove('ai-speaking');
-      hideOverlay(); // Hide overlay when done speaking
-      
-      if (cleanText.trim().endsWith('?')) {
-        activateListeningMode();
-      }
-      
-      // Resume listening
-      clearTimeout(restartTimeout);
-      restartTimeout = setTimeout(() => {
-        if (!isListening) {
-          try { recognition.start(); } catch(e){
-            initSpeechEngine();
-            try { recognition.start(); } catch(e2){}
-          }
-        }
-      }, 500);
-    };
-    currentUtterance.onerror = () => {
+
+    const finishSpeaking = () => {
       isSpeaking = false;
       if (botIcon) botIcon.classList.remove('ai-speaking');
       hideOverlay();
-      
-      // Resume listening
-      clearTimeout(restartTimeout);
-      restartTimeout = setTimeout(() => {
-        if (!isListening) {
-          try { recognition.start(); } catch(e){
-            initSpeechEngine();
-            try { recognition.start(); } catch(e2){}
-          }
-        }
-      }, 500);
+
+      if (cleanText.trim().endsWith('?')) {
+        activateListeningMode();
+      }
+      scheduleRecognitionRestart(450);
     };
-    
-    // Optional: wait for voices to load if they aren't yet
-    let voices = window.speechSynthesis.getVoices();
+
+    currentUtterance.onend = finishSpeaking;
+    currentUtterance.onerror = finishSpeaking;
+
+    const voices = window.speechSynthesis.getVoices();
     if (voices.length > 0) {
       const savedVoiceName = localStorage.getItem('ai_preferred_voice');
-      let selected = null;
-      if (savedVoiceName) {
-        selected = voices.find(v => v.name === savedVoiceName);
-      }
+      let selected = savedVoiceName ? voices.find(v => v.name === savedVoiceName) : null;
       if (!selected) {
         selected = voices.find(v => v.lang.includes('en') && (v.name.includes('Google') || v.name.includes('Natural') || v.name.includes('Samantha')));
       }
       if (selected) currentUtterance.voice = selected;
     }
-    
+
     window.speechSynthesis.speak(currentUtterance);
   }
 }
@@ -503,17 +629,15 @@ export function initAI() {
 function initVoiceSettings() {
   const select = document.getElementById('ai-voice-select');
   const testBtn = document.getElementById('btn-test-voice');
-  if (!select || !testBtn) return;
+  if (!select || !testBtn || !('speechSynthesis' in window)) return;
 
   function populateVoices() {
     let voices = window.speechSynthesis.getVoices().filter(v => v.lang.startsWith('en'));
-    
-    // Filter out novelty voices and keep only standard/premium ones
     const allowed = ['google', 'microsoft', 'siri', 'samantha', 'alex', 'daniel', 'karen', 'moira', 'rishi', 'tessa'];
     voices = voices.filter(v => v.default || allowed.some(p => v.name.toLowerCase().includes(p)));
 
     if (voices.length === 0) return;
-    
+
     select.innerHTML = '';
     const seen = new Set();
     voices.forEach((v) => {
@@ -542,7 +666,7 @@ function initVoiceSettings() {
   };
 
   testBtn.onclick = () => {
-    const utterance = new SpeechSynthesisUtterance("Hello, I am Sage. How can I assist you today?");
+    const utterance = new SpeechSynthesisUtterance('Hello, I am Sage. How can I assist you today?');
     const voices = window.speechSynthesis.getVoices();
     const selectedVoice = voices.find(v => v.name === select.value);
     if (selectedVoice) {

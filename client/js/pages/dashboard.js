@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { showToast, customPrompt } from '../components/ui.js';
 import { MotionKit } from '../animations.js';
+import { triggerAutomationEvent } from './automations.js';
 
 let taskChartInstance = null;
 let expenseChartInstance = null;
@@ -288,6 +289,8 @@ function renderPriorityTasks(tasks) {
       try {
         await api.updateTask(taskId, { status: 'Completed' });
         showToast('Task completed! Great job! 🎉');
+        const taskTitle = row?.querySelector('.dash-task-title')?.textContent || '';
+        triggerAutomationEvent('task_completed', { title: taskTitle });
         setTimeout(() => {
           window.dispatchEvent(new Event('ai_refresh_dashboard'));
         }, 350);
@@ -372,8 +375,12 @@ function renderGoalsWidget(goals) {
       if (nextProgress === 100) MotionKit.burstConfetti(btn);
 
       try {
-        await api.updateGoal(goalId, { progress: nextProgress });
+        await api.updateGoal(goalId, { progress: nextProgress, completed: nextProgress >= 100 });
         showToast(nextProgress === 100 ? 'Goal reached! Incredible achievement! 🏆' : `Progress updated to ${nextProgress}%`);
+        if (nextProgress >= 100) {
+          const goalTitle = btn.closest('.dash-goal-row')?.querySelector('.dash-goal-title')?.textContent || '';
+          triggerAutomationEvent('goal_reached', { title: goalTitle });
+        }
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -438,13 +445,13 @@ function renderHabitsWidget(habits) {
       MotionKit.springBounce(btn);
       MotionKit.burstConfetti(btn);
 
-      const tracking = habit.tracking || [];
-      tracking.push(new Date());
+      const tracking = [...(habit.tracking || []), new Date()];
       const newStreak = (habit.streak || 0) + 1;
 
       try {
         await api.updateHabit(habitId, { streak: newStreak, tracking });
         showToast(`Habit checked in! Streak: ${newStreak} days 🔥`);
+        triggerAutomationEvent('habit_checked_in', { name: habit.name });
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -532,15 +539,25 @@ function setupDashboardActions() {
   if (btnQuickExpense) {
     btnQuickExpense.onclick = async () => {
       MotionKit.springBounce(btnQuickExpense);
-      const title = await customPrompt('Expense description:', 'e.g. Coffee & breakfast');
-      if (!title || !title.trim()) return;
+      const category = await customPrompt('Expense category / description:', 'e.g. Coffee & breakfast');
+      if (!category || !category.trim()) return;
       const amtStr = await customPrompt('Amount (₹):', '150');
+      if (amtStr === null) return;
       const amount = parseFloat(amtStr);
-      if (isNaN(amount) || amount <= 0) return;
+      if (isNaN(amount) || amount <= 0) {
+        showToast('Please enter a valid positive amount', 'error');
+        return;
+      }
 
       try {
-        await api.createExpense({ title: title.trim(), amount, type: 'Expense' });
+        await api.createExpense({
+          category: category.trim(),
+          description: category.trim(),
+          amount,
+          type: 'Expense'
+        });
         showToast('Expense recorded successfully 💳');
+        triggerAutomationEvent('expense_added', { amount, category: category.trim() });
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -586,30 +603,32 @@ function setupDashboardActions() {
     };
   }
 
-  // Navigation Links from widgets
-  document.getElementById('dash-view-all-tasks')?.addEventListener('click', () => {
-    window.navigateToModule?.('tasks');
-  });
-  document.getElementById('dash-view-all-goals')?.addEventListener('click', () => {
-    window.navigateToModule?.('goals');
-  });
-  document.getElementById('dash-view-all-habits')?.addEventListener('click', () => {
-    window.navigateToModule?.('habits');
-  });
+  // Navigation Links from widgets (use .onclick to avoid duplicate listeners on re-render)
+  const viewTasksBtn = document.getElementById('dash-view-all-tasks');
+  if (viewTasksBtn) viewTasksBtn.onclick = () => window.navigateToModule?.('tasks');
+
+  const viewGoalsBtn = document.getElementById('dash-view-all-goals');
+  if (viewGoalsBtn) viewGoalsBtn.onclick = () => window.navigateToModule?.('goals');
+
+  const viewHabitsBtn = document.getElementById('dash-view-all-habits');
+  if (viewHabitsBtn) viewHabitsBtn.onclick = () => window.navigateToModule?.('habits');
 
   // Quick Goal Trigger
   window.triggerQuickGoal = async () => {
     const title = await customPrompt('Milestone or Goal title:', 'e.g. Read 5 chapters');
     if (!title || !title.trim()) return;
     const deadline = await customPrompt('Target deadline (YYYY-MM-DD):', new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]);
-    if (title && deadline) {
-      try {
-        await api.createGoal({ title: title.trim(), deadline, progress: 0 });
-        showToast('Milestone set! Let\'s crush it 🎯');
-        window.dispatchEvent(new Event('ai_refresh_dashboard'));
-      } catch (err) {
-        showToast(err.message, 'error');
-      }
+    if (!deadline) return;
+    if (isNaN(Date.parse(deadline))) {
+      showToast('Please enter a valid date (YYYY-MM-DD)', 'error');
+      return;
+    }
+    try {
+      await api.createGoal({ title: title.trim(), deadline, progress: 0 });
+      showToast('Milestone set! Let\'s crush it 🎯');
+      window.dispatchEvent(new Event('ai_refresh_dashboard'));
+    } catch (err) {
+      showToast(err.message, 'error');
     }
   };
 

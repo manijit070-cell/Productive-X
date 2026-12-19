@@ -3,18 +3,18 @@ const dotenv = require('dotenv');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const path = require('path');
 const connectDB = require('./config/db');
 
 // Load env vars
 dotenv.config();
 
-// Connect to database
+// Start initial database connection
 connectDB();
 
 const app = express();
 
-// Middleware
-// 1. Set security HTTP headers (Software Firewall)
+// 1. Set security HTTP headers
 app.use(helmet({
   contentSecurityPolicy: false
 }));
@@ -26,12 +26,46 @@ app.set('trust proxy', 1);
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 100, // Limit each IP to 100 requests per window
-  message: 'Too many requests from this IP, please try again later.'
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests from this IP, please try again later.' }
 });
 app.use('/api', limiter);
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.use(cors());
+
+// Express 5-safe NoSQL injection sanitizer (mutates object keys in-place without reassigning req.query)
+function sanitizeObject(obj) {
+  if (!obj || typeof obj !== 'object') return;
+  if (Array.isArray(obj)) {
+    obj.forEach(sanitizeObject);
+    return;
+  }
+  for (const key of Object.keys(obj)) {
+    if (key.startsWith('$') || key.includes('.')) {
+      delete obj[key];
+    } else {
+      sanitizeObject(obj[key]);
+    }
+  }
+}
+
+app.use((req, res, next) => {
+  sanitizeObject(req.body);
+  sanitizeObject(req.params);
+  sanitizeObject(req.query);
+  next();
+});
+
+// Ensure MongoDB connection is ready on cold starts before API handlers run
+app.use('/api', async (req, res, next) => {
+  const conn = await connectDB();
+  if (!conn) {
+    return res.status(503).json({ success: false, message: 'Database connection unavailable' });
+  }
+  next();
+});
 
 // Mount routers
 app.use('/api/auth', require('./routes/auth'));
@@ -44,16 +78,33 @@ app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/fitness', require('./routes/fitness'));
 app.use('/api/ai', require('./routes/ai'));
+app.use('/api/automations', require('./routes/automations'));
+
+// Return JSON 404 for unknown API routes
+app.use('/api', (req, res) => {
+  res.status(404).json({ success: false, message: 'API route not found' });
+});
 
 // Serve static files
-const path = require('path');
 app.use(express.static(path.join(__dirname, '../client')));
+
+// Global JSON error handler (handles malformed JSON bodies, etc.)
+app.use((err, req, res, next) => {
+  console.error('Unhandled Server Error:', err);
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, message: 'Invalid JSON payload' });
+  }
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || 'Internal Server Error'
+  });
+});
 
 const PORT = process.env.PORT || 5000;
 
-if (process.env.NODE_ENV !== 'production') {
+if (require.main === module && process.env.NODE_ENV !== 'production') {
   app.listen(PORT, () => {
-    console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+    console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
   });
 }
 

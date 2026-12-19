@@ -1,5 +1,14 @@
 const Habit = require('../models/Habit');
 
+function pickHabitFields(body) {
+  const allowed = ['name', 'streak', 'tracking'];
+  const fields = {};
+  for (const key of allowed) {
+    if (body[key] !== undefined) fields[key] = body[key];
+  }
+  return fields;
+}
+
 exports.getHabits = async (req, res) => {
   try {
     const habits = await Habit.find({ user: req.user._id }).sort({ createdAt: -1 });
@@ -11,11 +20,13 @@ exports.getHabits = async (req, res) => {
 
 exports.createHabit = async (req, res) => {
   try {
-    req.body.user = req.user._id;
-    const habit = await Habit.create(req.body);
+    const fields = pickHabitFields(req.body);
+    fields.user = req.user._id;
+    const habit = await Habit.create(fields);
     res.status(201).json({ success: true, data: habit });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -26,10 +37,12 @@ exports.updateHabit = async (req, res) => {
     if (habit.user.toString() !== req.user._id.toString()) {
       return res.status(401).json({ success: false, message: 'Not authorized' });
     }
-    habit = await Habit.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const updates = pickHabitFields(req.body);
+    habit = await Habit.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     res.json({ success: true, data: habit });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -43,6 +56,7 @@ exports.deleteHabit = async (req, res) => {
     await habit.deleteOne();
     res.json({ success: true, data: {} });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = error.name === 'CastError' ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };

@@ -24,39 +24,58 @@ class ApiService {
     }
   }
 
-  async request(endpoint, method = 'GET', data = null) {
+  async request(endpoint, method = 'GET', data = null, { redirectOn401 = true } = {}) {
     const options = {
       method,
       headers: this.getHeaders()
     };
-    if (data) {
+    if (data !== null) {
       options.body = JSON.stringify(data);
     }
 
-    try {
-      const response = await fetch(`${API_URL}${endpoint}`, options);
-      const result = await response.json();
-      
-      if (!response.ok) {
-        if (response.status === 401) {
-          // Token expired or invalid
-          this.setToken(null);
+    const response = await fetch(`${API_URL}${endpoint}`, options);
+    const contentType = response.headers.get('content-type') || '';
+    let result = {};
+
+    if (contentType.includes('application/json')) {
+      result = await response.json();
+    } else {
+      const text = await response.text();
+      result = { success: false, message: text || `Request failed (${response.status})` };
+    }
+
+    if (!response.ok) {
+      if (response.status === 401 && redirectOn401 && !endpoint.startsWith('/auth/login')) {
+        this.setToken(null);
+        if (!window.location.pathname.endsWith('/index.html') && window.location.pathname !== '/') {
           window.location.href = '/index.html';
         }
-        throw new Error(result.message || 'Something went wrong');
       }
-      
-      return result;
-    } catch (error) {
-      throw error;
+      throw new Error(result.message || 'Something went wrong');
     }
+
+    return result;
   }
 
   // Auth
-  loginWithPassword(email, password) { return this.request('/auth/login', 'POST', { email, password }); }
-  sendOtp(email) { return this.request('/auth/send-otp', 'POST', { email }); }
-  verifyOtp(email, otp, name, password) { return this.request('/auth/verify-otp', 'POST', { email, otp, name, password }); }
-  getProfile() { return this.request('/auth/profile'); }
+  loginWithPassword(email, password) {
+    return this.request('/auth/login', 'POST', { email, password }, { redirectOn401: false });
+  }
+  sendOtp(email, purpose = 'login') {
+    return this.request('/auth/send-otp', 'POST', { email, purpose }, { redirectOn401: false });
+  }
+  verifyOtp(email, otp, name, password, purpose = 'login') {
+    return this.request('/auth/verify-otp', 'POST', { email, otp, name, password, purpose }, { redirectOn401: false });
+  }
+  getProfile(options = {}) {
+    return this.request('/auth/profile', 'GET', null, options);
+  }
+  exportBackup() {
+    return this.request('/auth/export');
+  }
+  deleteAccount() {
+    return this.request('/auth/account', 'DELETE');
+  }
 
   // Dashboard
   getDashboardSummary() { return this.request('/dashboard/summary'); }
@@ -87,9 +106,10 @@ class ApiService {
   // Note Methods
   async getNotes() { return this.request('/notes'); }
   async addNote(noteData) { return this.request('/notes', 'POST', noteData); }
+  async createNote(noteData) { return this.request('/notes', 'POST', noteData); }
   async updateNote(id, noteData) { return this.request(`/notes/${id}`, 'PUT', noteData); }
   async deleteNote(id) { return this.request(`/notes/${id}`, 'DELETE'); }
-  
+
   // Fitness
   getFitnessProfile() { return this.request('/fitness/profile'); }
   saveFitnessProfile(data) { return this.request('/fitness/profile', 'POST', data); }
@@ -98,7 +118,15 @@ class ApiService {
   editFitnessPlan(prompt) { return this.request('/fitness/edit', 'POST', { prompt }); }
 
   // Global AI
-  sendAiCommand(command) { return this.request('/ai/command', 'POST', { command }); }
+  sendAiCommand(command, history = []) { return this.request('/ai/command', 'POST', { command, history }); }
+
+  // Automations
+  getAutomations() { return this.request('/automations'); }
+  createAutomation(data) { return this.request('/automations', 'POST', data); }
+  updateAutomation(id, data) { return this.request(`/automations/${id}`, 'PUT', data); }
+  deleteAutomation(id) { return this.request(`/automations/${id}`, 'DELETE'); }
+  runAutomation(id) { return this.request(`/automations/${id}/run`, 'POST'); }
+  triggerAutomations(eventType, eventData = {}) { return this.request('/automations/trigger', 'POST', { eventType, eventData }); }
 
   // Settings
   getSettings() { return this.request('/settings'); }

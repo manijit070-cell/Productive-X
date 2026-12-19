@@ -1,5 +1,12 @@
 import { api } from '../api.js';
-import { showToast, customPrompt, customConfirm } from '../components/ui.js';
+import { showToast, customPrompt, customConfirm, escapeHtml } from '../components/ui.js';
+import { triggerAutomationEvent } from './automations.js';
+
+function triggerGoalConfetti() {
+  if (typeof window.confetti === 'function') {
+    window.confetti({ particleCount: 150, spread: 80 });
+  }
+}
 
 export async function initGoals() {
   const container = document.getElementById('module-goals');
@@ -14,26 +21,33 @@ export async function initGoals() {
   await loadGoals();
 
   document.getElementById('btn-add-goal').onclick = async () => {
-    const title = await customPrompt("Enter goal title:");
-    const deadline = await customPrompt("Enter deadline (YYYY-MM-DD):");
-    if(title && deadline) {
-      api.createGoal({ title, deadline }).then(() => {
-        showToast('Goal added');
-        loadGoals();
-      }).catch(err => showToast(err.message, 'error'));
+    const title = await customPrompt('Enter goal title:');
+    if (!title || !title.trim()) return;
+    const deadline = await customPrompt('Enter deadline (YYYY-MM-DD):', new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]);
+    if (!deadline) return;
+    if (isNaN(Date.parse(deadline))) {
+      showToast('Please enter a valid date (YYYY-MM-DD)', 'error');
+      return;
     }
+    api.createGoal({ title: title.trim(), deadline }).then(() => {
+      showToast('Goal added');
+      loadGoals();
+    }).catch(err => showToast(err.message, 'error'));
   };
 
-  window.addEventListener('ai_refresh_goals', loadGoals);
+  if (!window._goalsAiListenerAdded) {
+    window.addEventListener('ai_refresh_goals', loadGoals);
+    window._goalsAiListenerAdded = true;
+  }
 }
 
 async function loadGoals() {
   try {
     const res = await api.getGoals();
-    if(res.success) {
+    if (res.success) {
       const list = document.getElementById('goals-list');
       list.innerHTML = '';
-      
+
       res.data.forEach(goal => {
         const div = document.createElement('div');
         div.className = 'card glass';
@@ -43,20 +57,19 @@ async function loadGoals() {
         const dl = new Date(goal.deadline);
         const now = new Date();
         const daysLeft = Math.ceil((dl - now) / (1000 * 60 * 60 * 24));
-        
+
         let daysText = daysLeft > 0 ? `${daysLeft} days left` : (daysLeft === 0 ? 'Due Today' : 'Overdue');
         let daysColor = daysLeft < 3 ? 'var(--danger-color)' : (daysLeft < 7 ? 'var(--warning-color)' : 'var(--success-color)');
-        if(goal.completed) { daysText = 'Goal Reached!'; daysColor = 'var(--success-color)'; }
+        if (goal.completed) { daysText = 'Goal Reached!'; daysColor = 'var(--success-color)'; }
 
-        // Color transition based on progress
         let barColor = 'var(--danger-color)';
-        if(goal.progress >= 50) barColor = 'var(--warning-color)';
-        if(goal.progress >= 100) barColor = 'var(--success-color)';
+        if (goal.progress >= 50) barColor = 'var(--warning-color)';
+        if (goal.progress >= 100) barColor = 'var(--success-color)';
 
         div.innerHTML = `
           <div class="flex justify-between items-start" style="margin-bottom: 1.5rem;">
             <div>
-              <h3 style="margin-bottom: 0.25rem;">${goal.title}</h3>
+              <h3 style="margin-bottom: 0.25rem;">${escapeHtml(goal.title)}</h3>
               <span style="font-size: 0.8rem; color: ${daysColor}; font-weight:600;"><i class="fa-regular fa-clock"></i> ${daysText}</span>
             </div>
             <button class="btn btn-delete" style="background:transparent; color:var(--text-muted); padding:0;"><i class="fa-solid fa-trash"></i></button>
@@ -71,42 +84,52 @@ async function loadGoals() {
               <input type="range" min="0" max="100" value="${goal.progress}" class="progress-slider" style="width: 80%;" ${goal.completed ? 'disabled' : ''}>
               <span style="font-size: 0.9rem; font-weight:bold; margin-left:10px;" class="progress-text">${goal.progress}%</span>
             </div>
-            ${goal.completed ? 
-              '<span style="color:var(--success-color); font-weight:bold;"><i class="fa-solid fa-trophy"></i></span>' : 
+            ${goal.completed ?
+              '<span style="color:var(--success-color); font-weight:bold;"><i class="fa-solid fa-trophy"></i></span>' :
               '<button class="btn btn-primary btn-complete" style="padding: 0.3rem 0.8rem;"><i class="fa-solid fa-check"></i></button>'}
           </div>
         `;
 
-        // Update progress via slider
         const slider = div.querySelector('.progress-slider');
         const pText = div.querySelector('.progress-text');
-        
-        if(slider) {
-          slider.oninput = (e) => pText.textContent = e.target.value + '%';
+
+        if (slider) {
+          slider.oninput = (e) => { pText.textContent = e.target.value + '%'; };
           slider.onchange = async (e) => {
-            const val = parseInt(e.target.value);
+            const val = parseInt(e.target.value, 10);
             const isCompleted = val === 100;
-            if(isCompleted) confetti({ particleCount: 150, spread: 80 });
-            await api.updateGoal(goal._id, { progress: val, completed: isCompleted });
-            loadGoals();
+            try {
+              if (isCompleted) triggerGoalConfetti();
+              await api.updateGoal(goal._id, { progress: val, completed: isCompleted });
+              if (isCompleted) triggerAutomationEvent('goal_reached', { title: goal.title });
+              loadGoals();
+            } catch (err) {
+              showToast(err.message || 'Failed to update goal', 'error');
+              loadGoals();
+            }
           };
         }
 
         const compBtn = div.querySelector('.btn-complete');
-        if(compBtn) {
+        if (compBtn) {
           compBtn.onclick = async () => {
-            confetti({ particleCount: 150, spread: 80 });
-            await api.updateGoal(goal._id, { progress: 100, completed: true });
-            loadGoals();
+            try {
+              triggerGoalConfetti();
+              await api.updateGoal(goal._id, { progress: 100, completed: true });
+              triggerAutomationEvent('goal_reached', { title: goal.title });
+              loadGoals();
+            } catch (err) {
+              showToast(err.message || 'Failed to complete goal', 'error');
+            }
           };
         }
 
         div.querySelector('.btn-delete').onclick = async () => {
-          if(await customConfirm("Are you sure you want to delete this goal?")) {
+          if (await customConfirm('Are you sure you want to delete this goal?')) {
             api.deleteGoal(goal._id).then(() => {
               showToast('Goal deleted');
               loadGoals();
-            });
+            }).catch(err => showToast(err.message || 'Failed to delete goal', 'error'));
           }
         };
 

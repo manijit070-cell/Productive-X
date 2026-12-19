@@ -1,5 +1,6 @@
 import { api } from '../api.js';
-import { showToast, customPrompt, customConfirm } from '../components/ui.js';
+import { showToast, customPrompt, customConfirm, escapeHtml } from '../components/ui.js';
+import { triggerAutomationEvent } from './automations.js';
 
 let expenseChart = null;
 let allExpenses = [];
@@ -63,34 +64,47 @@ export async function initExpenses() {
   document.getElementById('btn-add-expense').onclick = () => showAddModal('Expense');
   document.getElementById('expense-filter').onchange = renderExpenses;
 
-  window.addEventListener('ai_refresh_expenses', loadExpenses);
+  if (!window._expensesAiListenerAdded) {
+    window.addEventListener('ai_refresh_expenses', loadExpenses);
+    window._expensesAiListenerAdded = true;
+  }
 }
 
 async function showAddModal(type) {
   const category = await customPrompt(`Enter category for ${type} (e.g. Salary, Groceries):`);
-  if(!category) return;
-  const amount = parseFloat(await customPrompt("Enter amount:"));
-  
-  if(category && amount) {
-    // Optimistic array update
-    const tempExpense = { _id: 'temp_' + Date.now(), type, category, amount, date: new Date().toISOString() };
-    allExpenses.unshift(tempExpense); // Prepend to top
-    renderExpenses();
-    
-    api.createExpense({ type, category, amount }).then(() => {
-      showToast('Transaction added');
-      loadExpenses(); // Fetch true DB IDs quietly
-    }).catch(err => {
-      showToast(err.message, 'error');
-      loadExpenses(); // Revert
-    });
+  if (!category || !category.trim()) return;
+  const amountInput = await customPrompt('Enter amount:');
+  if (amountInput === null) return;
+  const amount = parseFloat(amountInput);
+
+  if (isNaN(amount) || amount <= 0) {
+    showToast('Please enter a valid positive amount', 'error');
+    return;
+  }
+
+  const trimmedCategory = category.trim();
+  const tempId = 'temp_' + Date.now();
+  const tempExpense = { _id: tempId, type, category: trimmedCategory, amount, date: new Date().toISOString(), _pending: true };
+  allExpenses.unshift(tempExpense);
+  renderExpenses();
+
+  try {
+    await api.createExpense({ type, category: trimmedCategory, amount });
+    showToast('Transaction added');
+    if (type === 'Expense') {
+      triggerAutomationEvent('expense_added', { amount, category: trimmedCategory });
+    }
+    await loadExpenses();
+  } catch (err) {
+    showToast(err.message, 'error');
+    await loadExpenses();
   }
 }
 
 async function loadExpenses() {
   try {
     const res = await api.getExpenses();
-    if(res.success) {
+    if (res.success) {
       allExpenses = res.data;
       renderExpenses();
     }
@@ -103,7 +117,7 @@ function renderExpenses() {
   const list = document.getElementById('expense-list');
   const filter = document.getElementById('expense-filter').value;
   list.innerHTML = '';
-  
+
   let income = 0;
   let expense = 0;
   const categoryTotals = {};
@@ -114,44 +128,45 @@ function renderExpenses() {
 
   allExpenses.forEach(exp => {
     const expDate = new Date(exp.date);
-    if(filter === 'month' && (expDate.getMonth() !== currentMonth || expDate.getFullYear() !== currentYear)) {
-      return; // Skip
+    if (filter === 'month' && (expDate.getMonth() !== currentMonth || expDate.getFullYear() !== currentYear)) {
+      return;
     }
 
-    if(exp.type === 'Income') income += exp.amount;
+    const amt = Number(exp.amount) || 0;
+    if (exp.type === 'Income') income += amt;
     else {
-      expense += exp.amount;
-      categoryTotals[exp.category] = (categoryTotals[exp.category] || 0) + exp.amount;
+      expense += amt;
+      categoryTotals[exp.category] = (categoryTotals[exp.category] || 0) + amt;
     }
 
     const tr = document.createElement('tr');
     tr.style.borderBottom = '1px solid var(--card-border)';
     const color = exp.type === 'Income' ? 'var(--success-color)' : 'var(--danger-color)';
     const sign = exp.type === 'Income' ? '+' : '-';
-    
+
     tr.innerHTML = `
       <td style="padding: 1rem; font-size: 0.9rem; color: var(--text-muted);">${expDate.toLocaleDateString()}</td>
       <td style="padding: 1rem; font-weight: 500;">
         <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${color}; margin-right:8px;"></span>
-        ${exp.category}
+        ${escapeHtml(exp.category)}
       </td>
-      <td style="padding: 1rem; font-weight: 600; color: ${color};">${sign}₹${exp.amount.toFixed(2)}</td>
+      <td style="padding: 1rem; font-weight: 600; color: ${color};">${sign}₹${amt.toFixed(2)}</td>
       <td style="padding: 1rem; text-align: right;">
-        <button class="btn btn-secondary btn-delete" style="padding: 0.2rem 0.5rem; border-radius: 4px;"><i class="fa-solid fa-trash"></i></button>
+        <button class="btn btn-secondary btn-delete" style="padding: 0.2rem 0.5rem; border-radius: 4px;" ${exp._pending ? 'disabled' : ''}><i class="fa-solid fa-trash"></i></button>
       </td>
     `;
 
     tr.querySelector('.btn-delete').onclick = async () => {
-      if(await customConfirm("Are you sure you want to delete this transaction?")) {
-        // Optimistic update
+      if (exp._pending) return;
+      if (await customConfirm('Are you sure you want to delete this transaction?')) {
         allExpenses = allExpenses.filter(e => e._id !== exp._id);
-        renderExpenses(); // Sync local DOM instantly
-        
+        renderExpenses();
+
         api.deleteExpense(exp._id).then(() => {
           showToast('Transaction deleted');
         }).catch(() => {
           showToast('Failed to delete', 'error');
-          loadExpenses(); // Revert on failure
+          loadExpenses();
         });
       }
     };
@@ -168,19 +183,19 @@ function renderExpenses() {
 
 function updateChart(categories) {
   const ctx = document.getElementById('miniExpenseChart');
-  if(!ctx) return;
-  
-  if(expenseChart) expenseChart.destroy();
-  
+  if (!ctx || typeof window.Chart === 'undefined') return;
+
+  if (expenseChart) expenseChart.destroy();
+
   const labels = Object.keys(categories);
   const data = Object.values(categories);
-  
-  if(labels.length === 0) {
+
+  if (labels.length === 0) {
     labels.push('No Expenses');
     data.push(1);
   }
 
-  expenseChart = new Chart(ctx, {
+  expenseChart = new window.Chart(ctx, {
     type: 'doughnut',
     data: {
       labels: labels,
@@ -225,7 +240,7 @@ function updateChart(categories) {
 }
 
 window.addEventListener('themeChanged', () => {
-  if (document.getElementById('module-expenses').classList.contains('active')) {
+  if (document.getElementById('module-expenses')?.classList.contains('active')) {
     renderExpenses();
   }
 });

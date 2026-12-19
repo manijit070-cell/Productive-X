@@ -1,5 +1,12 @@
 import { api } from '../api.js';
-import { showToast, customPrompt, customConfirm } from '../components/ui.js';
+import { showToast, customPrompt, customConfirm, escapeHtml } from '../components/ui.js';
+import { triggerAutomationEvent } from './automations.js';
+
+function triggerConfetti() {
+  if (typeof window.confetti === 'function') {
+    window.confetti({ particleCount: 50, spread: 60 });
+  }
+}
 
 export async function initTasks() {
   const container = document.getElementById('kanban-container');
@@ -26,16 +33,15 @@ export async function initTasks() {
   initSortable();
 
   document.getElementById('btn-add-task').onclick = async () => {
-    const title = await customPrompt("Enter task title:");
-    if(title) {
-      api.createTask({ title, status: 'To Do' }).then(() => {
+    const title = await customPrompt('Enter task title:');
+    if (title && title.trim()) {
+      api.createTask({ title: title.trim(), status: 'To Do' }).then(() => {
         showToast('Task added');
         loadTasks();
       }).catch(err => showToast(err.message, 'error'));
     }
   };
 
-  // Listen for AI creating tasks
   if (!window._tasksAiListenerAdded) {
     window.addEventListener('ai_refresh_tasks', loadTasks);
     window._tasksAiListenerAdded = true;
@@ -46,7 +52,7 @@ async function loadTasks() {
   try {
     const res = await api.getTasks();
     if (res.success) {
-      document.querySelectorAll('.kanban-items').forEach(el => el.innerHTML = '');
+      document.querySelectorAll('.kanban-items').forEach(el => { el.innerHTML = ''; });
 
       res.data.forEach(task => {
         const col = document.querySelector(`.kanban-column[data-status="${task.status}"] .kanban-items`);
@@ -59,9 +65,9 @@ async function loadTasks() {
           div.style.borderRadius = '8px';
           div.style.cursor = 'grab';
           div.style.position = 'relative';
-          
+
           let dateHtml = '';
-          if(task.dueDate) {
+          if (task.dueDate) {
             const isLate = new Date(task.dueDate) < new Date() && task.status !== 'Completed';
             const color = isLate ? 'var(--danger-color)' : 'var(--warning-color)';
             dateHtml = `<span style="font-size: 0.75rem; color: ${color};"><i class="fa-regular fa-clock"></i> ${new Date(task.dueDate).toLocaleDateString()}</span>`;
@@ -73,7 +79,7 @@ async function loadTasks() {
           const hasNext = currentIndex < statuses.length - 1;
 
           div.innerHTML = `
-            <div style="font-weight: 500; margin-bottom: 0.5rem;" class="task-title">${task.title}</div>
+            <div style="font-weight: 500; margin-bottom: 0.5rem;" class="task-title">${escapeHtml(task.title)}</div>
             <div class="flex justify-between items-center">
               ${dateHtml}
               <div class="task-actions flex gap-1">
@@ -83,7 +89,7 @@ async function loadTasks() {
               </div>
             </div>
           `;
-          
+
           const btnPrev = div.querySelector('.btn-move-prev');
           if (btnPrev) {
             btnPrev.onclick = async () => {
@@ -93,18 +99,17 @@ async function loadTasks() {
                 const newStatus = statuses[idx - 1];
                 const targetCol = document.querySelector(`.kanban-column[data-status="${newStatus}"] .kanban-items`);
                 if (targetCol) {
-                  // Optimistic DOM Update
                   targetCol.appendChild(div);
                   btnPrev.disabled = (idx - 1) === 0;
                   btnPrev.style.opacity = (idx - 1) === 0 ? '0.3' : '1';
                   const nextBtn = div.querySelector('.btn-move-next');
-                  if(nextBtn) { nextBtn.disabled = false; nextBtn.style.opacity = '1'; }
+                  if (nextBtn) { nextBtn.disabled = false; nextBtn.style.opacity = '1'; }
                 }
                 try {
                   await api.updateTask(task._id, { status: newStatus });
-                } catch(err) { 
-                  showToast('Failed', 'error');
-                  loadTasks(); // Revert on failure
+                } catch (err) {
+                  showToast('Failed to update task', 'error');
+                  loadTasks();
                 }
               }
             };
@@ -119,24 +124,26 @@ async function loadTasks() {
                 const newStatus = statuses[idx + 1];
                 const targetCol = document.querySelector(`.kanban-column[data-status="${newStatus}"] .kanban-items`);
                 if (targetCol) {
-                  // Optimistic DOM Update
                   targetCol.appendChild(div);
                   btnNext.disabled = (idx + 1) === statuses.length - 1;
                   btnNext.style.opacity = (idx + 1) === statuses.length - 1 ? '0.3' : '1';
                   const prevBtn = div.querySelector('.btn-move-prev');
-                  if(prevBtn) { prevBtn.disabled = false; prevBtn.style.opacity = '1'; }
+                  if (prevBtn) { prevBtn.disabled = false; prevBtn.style.opacity = '1'; }
                 }
                 try {
                   await api.updateTask(task._id, { status: newStatus });
-                  if (newStatus === 'Completed') confetti({ particleCount: 50, spread: 60 });
-                } catch(err) { 
-                  showToast('Failed', 'error');
-                  loadTasks(); // Revert on failure
+                  if (newStatus === 'Completed') {
+                    triggerConfetti();
+                    triggerAutomationEvent('task_completed', { title: task.title });
+                  }
+                } catch (err) {
+                  showToast('Failed to update task', 'error');
+                  loadTasks();
                 }
               }
             };
           }
-          
+
           // Inline edit on double click
           div.querySelector('.task-title').ondblclick = (e) => {
             const oldTitle = e.target.innerText;
@@ -146,18 +153,23 @@ async function loadTasks() {
             input.className = 'form-control';
             input.style.padding = '0.2rem';
             input.style.marginBottom = '0.5rem';
-            
+
             input.onblur = async () => {
-              const newTitle = input.value;
+              const newTitle = input.value.trim();
               e.target.innerText = newTitle || oldTitle;
               e.target.style.display = 'block';
               input.remove();
-              if(newTitle && newTitle !== oldTitle) {
-                await api.updateTask(task._id, { title: newTitle });
+              if (newTitle && newTitle !== oldTitle) {
+                try {
+                  await api.updateTask(task._id, { title: newTitle });
+                } catch (err) {
+                  e.target.innerText = oldTitle;
+                  showToast(err.message || 'Failed to rename task', 'error');
+                }
               }
             };
-            
-            input.onkeydown = (ev) => { if(ev.key === 'Enter') input.blur(); };
+
+            input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); };
 
             e.target.style.display = 'none';
             e.target.parentNode.insertBefore(input, e.target);
@@ -165,15 +177,14 @@ async function loadTasks() {
           };
 
           div.querySelector('.btn-delete').onclick = async () => {
-            if(await customConfirm("Are you sure you want to delete this task?")) {
-              // Optimistic delete
+            if (await customConfirm('Are you sure you want to delete this task?')) {
               div.style.display = 'none';
               api.deleteTask(task._id).then(() => {
                 showToast('Task deleted');
                 div.remove();
-              }).catch(err => {
+              }).catch(() => {
                 showToast('Failed to delete', 'error');
-                div.style.display = 'block'; // Revert on failure
+                div.style.display = 'block';
               });
             }
           };
@@ -188,26 +199,30 @@ async function loadTasks() {
 }
 
 function initSortable() {
+  if (typeof window.Sortable === 'undefined') return;
   const cols = document.querySelectorAll('.kanban-items');
   cols.forEach(col => {
-    new Sortable(col, {
+    new window.Sortable(col, {
       group: 'shared',
       animation: 150,
       ghostClass: 'sortable-ghost',
-      disabled: window.innerWidth <= 768, // Disable drag-and-drop on mobile
+      disabled: window.innerWidth <= 768,
       onEnd: async function (evt) {
         const itemEl = evt.item;
         const taskId = itemEl.getAttribute('data-id');
         const newStatus = evt.to.closest('.kanban-column').getAttribute('data-status');
         const oldStatus = evt.from.closest('.kanban-column').getAttribute('data-status');
-        
-        if(newStatus !== oldStatus) {
+
+        if (newStatus !== oldStatus) {
           try {
             await api.updateTask(taskId, { status: newStatus });
-            if(newStatus === 'Completed') confetti({ particleCount: 50, spread: 60 });
-          } catch(err) {
+            if (newStatus === 'Completed') {
+              triggerConfetti();
+              const titleText = itemEl.querySelector('.task-title')?.textContent || '';
+              triggerAutomationEvent('task_completed', { title: titleText });
+            }
+          } catch (err) {
             showToast('Failed to update task status', 'error');
-            // Revert DOM change if failed
             evt.from.insertBefore(itemEl, evt.from.children[evt.oldIndex]);
           }
         }

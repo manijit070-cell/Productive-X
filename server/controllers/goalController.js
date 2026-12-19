@@ -1,5 +1,21 @@
 const Goal = require('../models/Goal');
 
+function pickGoalFields(body) {
+  const allowed = ['title', 'deadline', 'progress', 'priority', 'completed'];
+  const fields = {};
+  for (const key of allowed) {
+    if (body[key] !== undefined) fields[key] = body[key];
+  }
+  if (fields.progress !== undefined) {
+    const p = Number(fields.progress);
+    if (!isNaN(p) && p >= 100) {
+      fields.progress = 100;
+      fields.completed = true;
+    }
+  }
+  return fields;
+}
+
 exports.getGoals = async (req, res) => {
   try {
     const goals = await Goal.find({ user: req.user._id }).sort({ deadline: 1 });
@@ -11,11 +27,13 @@ exports.getGoals = async (req, res) => {
 
 exports.createGoal = async (req, res) => {
   try {
-    req.body.user = req.user._id;
-    const goal = await Goal.create(req.body);
+    const fields = pickGoalFields(req.body);
+    fields.user = req.user._id;
+    const goal = await Goal.create(fields);
     res.status(201).json({ success: true, data: goal });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -26,10 +44,12 @@ exports.updateGoal = async (req, res) => {
     if (goal.user.toString() !== req.user._id.toString()) {
       return res.status(401).json({ success: false, message: 'Not authorized' });
     }
-    goal = await Goal.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const updates = pickGoalFields(req.body);
+    goal = await Goal.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     res.json({ success: true, data: goal });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -43,6 +63,7 @@ exports.deleteGoal = async (req, res) => {
     await goal.deleteOne();
     res.json({ success: true, data: {} });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = error.name === 'CastError' ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };

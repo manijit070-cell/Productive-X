@@ -20,7 +20,7 @@ Rules:
 
 groq.chat.completions.create({
   messages: [{ role: 'user', content: prompt }],
-  model: 'qwen/qwen3.8-27b',
+  model: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
   response_format: { type: 'json_object' }
 }).then(res => {
     let responseText = res.choices[0].message.content;

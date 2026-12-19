@@ -96,7 +96,7 @@ const generatePlan = async (req, res) => {
 
         const response = await ai.chat.completions.create({
           messages: [{ role: 'user', content: prompt }],
-          model: 'qwen/qwen3.8-27b',
+          model: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
           response_format: { type: 'json_object' }
         });
 
@@ -210,87 +210,98 @@ const editPlan = async (req, res) => {
     const { prompt: userPrompt } = req.body;
     const fitnessData = await Fitness.findOne({ user: req.user._id });
     
-    if (!fitnessData || !fitnessData.plan.workoutPlan) {
+    if (!fitnessData || !Array.isArray(fitnessData.plan?.workoutPlan)) {
       return res.status(400).json({ success: false, message: 'No active plan to edit.' });
     }
 
-    const ai = getGroqClient();
-    if (!ai) {
-      return res.status(400).json({ success: false, message: 'Real AI API Key required for dynamic editing.' });
+    if (!userPrompt || typeof userPrompt !== 'string' || !userPrompt.trim()) {
+      return res.status(400).json({ success: false, message: 'Please provide a message for Sage.' });
     }
 
+    const ai = getGroqClient();
     const currentPlan = JSON.stringify(fitnessData.plan);
     const profile = JSON.stringify(fitnessData.profile);
-    
+
     // Add user message to history
-    fitnessData.chatHistory.push({ role: 'user', content: userPrompt });
-
-    // Format chat history for Groq
-    const groqMessages = [
-      {
-        role: 'system',
-        content: `You are an elite, highly interactive AI Personal Trainer. Your client's profile is: ${profile}.
-        Their current active plan is: ${currentPlan}.
-        
-        You are having a conversation with them. 
-        - If they ask for advice or clarification, provide a helpful, natural language response.
-        - If they request a change to their workout or nutrition plan, adjust the plan using sports science and biomechanics.
-        
-        You MUST respond STRICTLY with a JSON object in this exact format:
-        {
-          "message": "Your conversational response here. Keep it friendly and concise.",
-          "planUpdated": boolean,
-          "newPlan": {
-            "nutrition": { "dailyCalories": number, "proteinGrams": number, "carbsGrams": number, "fatGrams": number },
-            "workoutPlan": [ { "day": "Monday", "focus": "...", "exercises": ["..."] } ]
-          }
-        }
-        
-        If you did NOT update the plan, set "planUpdated" to false, and "newPlan" to null.
-        If you DID update the plan, set "planUpdated" to true, and provide the ENTIRE 7-day plan in "newPlan", including the nutrition.`
-      }
-    ];
-
-    // Add previous conversation
-    fitnessData.chatHistory.slice(0, -1).forEach(msg => {
-      groqMessages.push({ role: msg.role, content: msg.content });
-    });
-    
-    // Add current user prompt
-    groqMessages.push({ role: 'user', content: userPrompt });
+    fitnessData.chatHistory.push({ role: 'user', content: userPrompt.trim() });
 
     let responseJSON = null;
 
-    try {
-      const response = await ai.chat.completions.create({
-        messages: groqMessages,
-        model: 'qwen/qwen3.8-27b',
-        response_format: { type: 'json_object' }
-      });
-
-      let responseText = response.choices[0].message.content;
-      responseText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-      responseJSON = JSON.parse(responseText);
-    } catch (aiError) {
-      console.error('Groq API Error during edit, falling back to mock:', aiError.message);
+    if (!ai) {
       responseJSON = {
-        message: "I am currently running in offline mock mode, but I have simulated an update to your plan! (Days reversed).",
+        message: "I am currently running in offline mode (AI key not configured), so I reversed your workout days as a demo adjustment.",
         planUpdated: true,
         newPlan: {
           nutrition: fitnessData.plan.nutritionPlan || { dailyCalories: 2000, proteinGrams: 150, carbsGrams: 200, fatGrams: 60 },
           workoutPlan: [...fitnessData.plan.workoutPlan].reverse()
         }
       };
+    } else {
+      // Format chat history for Groq
+      const groqMessages = [
+        {
+          role: 'system',
+          content: `You are an elite, highly interactive AI Personal Trainer. Your client's profile is: ${profile}.
+          Their current active plan is: ${currentPlan}.
+          
+          You are having a conversation with them. 
+          - If they ask for advice or clarification, provide a helpful, natural language response.
+          - If they request a change to their workout or nutrition plan, adjust the plan using sports science and biomechanics.
+          
+          You MUST respond STRICTLY with a JSON object in this exact format:
+          {
+            "message": "Your conversational response here. Keep it friendly and concise.",
+            "planUpdated": boolean,
+            "newPlan": {
+              "nutrition": { "dailyCalories": number, "proteinGrams": number, "carbsGrams": number, "fatGrams": number },
+              "workoutPlan": [ { "day": "Monday", "focus": "...", "exercises": ["..."] } ]
+            }
+          }
+          
+          If you did NOT update the plan, set "planUpdated" to false, and "newPlan" to null.
+          If you DID update the plan, set "planUpdated" to true, and provide the ENTIRE 7-day plan in "newPlan", including the nutrition.`
+        }
+      ];
+
+      // Add previous conversation
+      fitnessData.chatHistory.slice(0, -1).forEach(msg => {
+        groqMessages.push({ role: msg.role, content: msg.content });
+      });
+
+      // Add current user prompt
+      groqMessages.push({ role: 'user', content: userPrompt.trim() });
+
+      try {
+        const response = await ai.chat.completions.create({
+          messages: groqMessages,
+          model: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
+          response_format: { type: 'json_object' }
+        });
+
+        let responseText = response.choices[0].message.content;
+        responseText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
+        responseJSON = JSON.parse(responseText);
+      } catch (aiError) {
+        console.error('Groq API Error during edit, falling back to mock:', aiError.message);
+        responseJSON = {
+          message: "I am currently running in offline mock mode, but I have simulated an update to your plan! (Days reversed).",
+          planUpdated: true,
+          newPlan: {
+            nutrition: fitnessData.plan.nutritionPlan || { dailyCalories: 2000, proteinGrams: 150, carbsGrams: 200, fatGrams: 60 },
+            workoutPlan: [...fitnessData.plan.workoutPlan].reverse()
+          }
+        };
+      }
     }
 
     // Add AI response to history
-    fitnessData.chatHistory.push({ role: 'assistant', content: responseJSON.message });
+    fitnessData.chatHistory.push({ role: 'assistant', content: responseJSON.message || 'Plan updated.' });
 
     // Update plan if AI changed it
-    if (responseJSON.planUpdated && responseJSON.newPlan && responseJSON.newPlan.workoutPlan) {
+    if (responseJSON.planUpdated && responseJSON.newPlan && Array.isArray(responseJSON.newPlan.workoutPlan)) {
       fitnessData.plan = {
         workoutPlan: responseJSON.newPlan.workoutPlan,
-        nutritionPlan: responseJSON.newPlan.nutrition,
+        nutritionPlan: responseJSON.newPlan.nutrition || fitnessData.plan.nutritionPlan,
         generatedAt: new Date()
       };
     }

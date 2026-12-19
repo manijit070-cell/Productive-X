@@ -1,112 +1,547 @@
 const Groq = require('groq-sdk');
-const ai = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const Habit = require('../models/Habit');
 const Task = require('../models/Task');
 const Goal = require('../models/Goal');
 const Expense = require('../models/Expense');
+const Note = require('../models/Note');
+const Automation = require('../models/Automation');
+
+const DEFAULT_GROQ_MODELS = [
+  process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
+  'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b'
+];
+
+const getGroqClient = () => {
+  if (process.env.GROQ_API_KEY) {
+    return new Groq({ apiKey: process.env.GROQ_API_KEY });
+  }
+  return null;
+};
+
+const VALID_TABS = new Set(['dashboard', 'tasks', 'expenses', 'goals', 'habits', 'notes', 'pomodoro', 'fitness', 'settings']);
+
+function normalizeTab(raw) {
+  const t = String(raw || '').toLowerCase().trim();
+  if (t === 'sage' || t === 'workout') return 'fitness';
+  if (t === 'focus' || t === 'timer') return 'pomodoro';
+  if (t === 'finance' || t === 'money' || t === 'budget') return 'expenses';
+  if (t === 'home' || t === 'overview') return 'dashboard';
+  return VALID_TABS.has(t) ? t : null;
+}
+
+/**
+ * Deterministic local NLU parser used when Groq API is unavailable or unconfigured,
+ * and useful for instant compound command parsing.
+ */
+function parseCommandLocally(commandText, context = {}) {
+  const text = String(commandText || '').trim();
+  const lower = text.toLowerCase();
+
+  // Handle compound commands joined by "and then" or ", then" or " and <verb>"
+  const compoundParts = text.split(/\s+(?:and\s+then|,\s*then)\s+/i);
+  if (compoundParts.length > 1) {
+    const actions = [];
+    const messages = [];
+    for (const part of compoundParts) {
+      const sub = parseSingleClauseLocally(part.trim(), context);
+      if (sub.actions && sub.actions.length) {
+        actions.push(...sub.actions);
+      } else if (sub.action && sub.action !== 'CHAT') {
+        actions.push({ action: sub.action, payload: sub.payload || {} });
+      }
+      if (sub.message) messages.push(sub.message);
+    }
+    if (actions.length > 0) {
+      return {
+        action: actions[0].action,
+        payload: actions[0].payload,
+        actions,
+        message: messages.join(' ')
+      };
+    }
+  }
+
+  return parseSingleClauseLocally(text, context);
+}
+
+function parseSingleClauseLocally(text, context = {}) {
+  const lower = text.toLowerCase().trim();
+
+  // Theme switching
+  if (/\b(light|dark)\s*(mode|theme)\b/i.test(lower)) {
+    const theme = /\blight\b/i.test(lower) ? 'light' : 'dark';
+    return {
+      action: 'SET_THEME',
+      payload: { theme },
+      message: `Switched workspace to ${theme} mode.`
+    };
+  }
+
+  // Pomodoro controls
+  if (/\b(pause|stop)\s+(the\s+)?(pomodoro|timer|focus)\b/i.test(lower)) {
+    return { action: 'PAUSE_POMODORO', payload: {}, message: 'Paused your focus timer.' };
+  }
+  if (/\b(reset|restart)\s+(the\s+)?(pomodoro|timer|focus)\b/i.test(lower)) {
+    return { action: 'RESET_POMODORO', payload: {}, message: 'Reset your focus timer.' };
+  }
+  const pomoMatch = lower.match(/\b(?:start|begin|set|run)\s+(?:a\s+)?(?:(\d+)\s*(?:min|mins|minute|minutes)\s+)?(?:pomodoro|focus(?:\s+timer|\s+session)?|timer)(?:\s+(?:for\s+)?(\d+)\s*(?:min|mins|minute|minutes))?\b/i);
+  if (pomoMatch) {
+    const mins = parseInt(pomoMatch[1] || pomoMatch[2] || '25', 10);
+    return {
+      action: 'START_POMODORO',
+      payload: { minutes: Math.max(1, Math.min(180, mins || 25)) },
+      message: `Starting a ${Math.max(1, Math.min(180, mins || 25))}-minute focus session.`
+    };
+  }
+
+  // Create automation
+  if (/\b(automate|automation|rule|routine)\b/i.test(lower) && /\b(create|add|set|make|when|whenever|every)\b/i.test(lower)) {
+    const timeMatch = lower.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+    let triggerType = 'schedule';
+    const triggerConfig = { time: '09:00', minAmount: 0, keyword: '' };
+
+    if (/\btask\b.*\b(complete|completed|done|finish)/i.test(lower)) {
+      triggerType = 'task_completed';
+    } else if (/\bhabit\b.*\b(check|complete|done)/i.test(lower)) {
+      triggerType = 'habit_checked_in';
+    } else if (/\bexpense\b/i.test(lower)) {
+      triggerType = 'expense_added';
+      const amtMatch = lower.match(/(?:over|above|>=|>)\s*(?:₹|rs\.?|inr|\$)?\s*(\d+)/i);
+      if (amtMatch) triggerConfig.minAmount = Number(amtMatch[1]);
+    } else if (/\b(pomodoro|focus)\b.*\b(finish|complete|done|end)/i.test(lower)) {
+      triggerType = 'pomodoro_completed';
+    } else if (/\bopen\b/i.test(lower)) {
+      triggerType = 'app_opened';
+    } else if (timeMatch) {
+      let hh = parseInt(timeMatch[1], 10);
+      const mm = parseInt(timeMatch[2] || '0', 10);
+      const ampm = (timeMatch[3] || '').toLowerCase();
+      if (ampm === 'pm' && hh < 12) hh += 12;
+      if (ampm === 'am' && hh === 12) hh = 0;
+      triggerConfig.time = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    }
+
+    const taskMatch = text.match(/(?:add|create)\s+(?:a\s+)?task\s+(?:called\s+|named\s+|to\s+)?["']?(.+?)["']?$/i);
+    const noteMatch = text.match(/(?:add|create|save)\s+(?:a\s+)?note\s+["']?(.+?)["']?$/i);
+
+    let actionType = 'ADD_TASK';
+    let actionPayload = { title: 'Automated follow-up', priority: 'Medium' };
+    if (noteMatch) {
+      actionType = 'ADD_NOTE';
+      actionPayload = { title: noteMatch[1].trim().slice(0, 100), content: 'Created automatically by Sage.' };
+    } else if (taskMatch) {
+      actionType = 'ADD_TASK';
+      actionPayload = { title: taskMatch[1].trim().slice(0, 100), priority: 'Medium' };
+    } else if (/\bpomodoro|focus\b/i.test(lower) && triggerType !== 'pomodoro_completed') {
+      actionType = 'START_POMODORO';
+      actionPayload = { minutes: 25 };
+    }
+
+    return {
+      action: 'CREATE_AUTOMATION',
+      payload: {
+        name: text.slice(0, 80),
+        triggerType,
+        triggerConfig,
+        actionType,
+        actionPayload
+      },
+      message: `Created automation "${text.slice(0, 60)}".`
+    };
+  }
+
+  // List automations
+  if (/\b(list|show|my)\s+automations?\b/i.test(lower)) {
+    const count = (context.automations || []).length;
+    const enabledCount = (context.automations || []).filter(a => a.enabled).length;
+    return {
+      action: 'LIST_AUTOMATIONS',
+      payload: {},
+      message: count > 0
+        ? `You have ${count} automation${count > 1 ? 's' : ''} (${enabledCount} active): ${(context.automations || []).slice(0, 3).map(a => a.name).join(', ')}.`
+        : 'You have no automations yet. Open the Sage tab or ask me to create one!'
+    };
+  }
+
+  // Complete task
+  const completeTaskMatch = text.match(/^(?:complete|finish|done with|mark\s+(?:as\s+)?(?:done|completed?))\s+(?:the\s+)?(?:task\s+)?["']?(.+?)["']?$/i);
+  if (completeTaskMatch && !/\bhabit\b/i.test(lower)) {
+    return {
+      action: 'COMPLETE_TASK',
+      payload: { title: completeTaskMatch[1].trim() },
+      message: `Marking task "${completeTaskMatch[1].trim()}" as completed.`
+    };
+  }
+
+  // Check in habit
+  const checkinHabitMatch = text.match(/^(?:check\s*in|complete|mark\s+(?:done|complete))\s+(?:the\s+)?habit\s+["']?(.+?)["']?$/i);
+  if (checkinHabitMatch) {
+    return {
+      action: 'CHECKIN_HABIT',
+      payload: { name: checkinHabitMatch[1].trim() },
+      message: `Checking in habit "${checkinHabitMatch[1].trim()}".`
+    };
+  }
+
+  // Add task
+  const addTaskMatch = text.match(/^(?:add|create|new|remind me to)\s+(?:a\s+)?(?:(high|medium|low)\s+priority\s+)?(?:task\s+)?(?:to\s+|called\s+|named\s+)?["']?(.+?)["']?$/i);
+  if (addTaskMatch && (/\btask\b/i.test(lower) || /^remind me to\b/i.test(lower))) {
+    const title = addTaskMatch[2].replace(/^to\s+/i, '').trim();
+    const priority = addTaskMatch[1]
+      ? addTaskMatch[1].charAt(0).toUpperCase() + addTaskMatch[1].slice(1).toLowerCase()
+      : 'Medium';
+    return {
+      action: 'ADD_TASK',
+      payload: { title, priority },
+      message: `Added ${priority.toLowerCase()} priority task: "${title}".`
+    };
+  }
+
+  // Add habit
+  const addHabitMatch = text.match(/^(?:add|create|track|new)\s+(?:a\s+)?(?:daily\s+)?habit\s+(?:called\s+|named\s+|to\s+)?["']?(.+?)["']?$/i);
+  if (addHabitMatch) {
+    return {
+      action: 'ADD_HABIT',
+      payload: { name: addHabitMatch[1].trim() },
+      message: `Added habit: "${addHabitMatch[1].trim()}".`
+    };
+  }
+
+  // Add goal
+  const addGoalMatch = text.match(/^(?:add|create|set|new)\s+(?:a\s+)?goal\s+(?:called\s+|named\s+|to\s+)?["']?(.+?)["']?$/i);
+  if (addGoalMatch) {
+    return {
+      action: 'ADD_GOAL',
+      payload: { title: addGoalMatch[1].trim() },
+      message: `Added goal: "${addGoalMatch[1].trim()}".`
+    };
+  }
+
+  // Add note
+  const addNoteMatch = text.match(/^(?:add|create|take|write|save)\s+(?:a\s+)?note\s+(?:called\s+|titled\s+)?["']?(.+?)["']?$/i);
+  if (addNoteMatch) {
+    const raw = addNoteMatch[1].trim();
+    const [titlePart, ...rest] = raw.split(/:\s*|\s+-\s+/);
+    const title = (titlePart || 'Quick Note').trim().slice(0, 100);
+    const content = rest.length > 0 ? rest.join(': ').trim() : raw;
+    return {
+      action: 'ADD_NOTE',
+      payload: { title, content },
+      message: `Saved note: "${title}".`
+    };
+  }
+
+  // Add expense or income
+  const expMatch = text.match(/(?:add|log|spent|spend|paid|record)\s+(?:an?\s+)?(?:(income|expense)\s+)?(?:of\s+)?(?:₹|rs\.?|inr|\$)?\s*(\d+(?:\.\d+)?)\s*(?:on|for|from|in)?\s*(.*)$/i);
+  if (expMatch && (/\b(expense|income|spent|spend|paid|earned|salary)\b/i.test(lower))) {
+    const amount = parseFloat(expMatch[2]);
+    const type = /\b(income|earned|salary)\b/i.test(lower) ? 'Income' : 'Expense';
+    const category = (expMatch[3] || 'General').trim() || 'General';
+    return {
+      action: 'ADD_EXPENSE',
+      payload: { amount, type, category },
+      message: `Logged ${type.toLowerCase()} of ₹${amount} under ${category}.`
+    };
+  }
+
+  // Navigation
+  const navMatch = lower.match(/^(?:go\s+to|open|show|navigate\s+to|switch\s+to)\s+(?:the\s+)?(\w+)/i);
+  if (navMatch) {
+    const tab = normalizeTab(navMatch[1]);
+    if (tab) {
+      return {
+        action: 'NAVIGATE',
+        payload: { tab },
+        message: `Opening ${tab}.`
+      };
+    }
+  }
+
+  // Daily briefing / summary queries
+  if (/\b(briefing|summary|status|overview|tasks?|balance|spend|spending|habits?|goals?)\b/i.test(lower)) {
+    const pTasks = context.pendingTasksCount ?? 0;
+    const balance = context.balance ?? 0;
+    const habitCount = (context.habits || []).length;
+    const goalCount = (context.goals || []).length;
+    return {
+      action: 'CHAT',
+      payload: {},
+      message: `Here is your workspace pulse: you have ${pTasks} pending task${pTasks === 1 ? '' : 's'}, ${goalCount} active goal${goalCount === 1 ? '' : 's'}, ${habitCount} tracked habit${habitCount === 1 ? '' : 's'}, and a net balance of ₹${balance.toLocaleString('en-IN')}.`
+    };
+  }
+
+  return {
+    action: 'CHAT',
+    payload: {},
+    message: `I heard "${text}". You can ask me to add or complete tasks, check in habits, log expenses, save notes, start a Pomodoro timer, or create automations!`
+  };
+}
+
+async function buildWorkspaceContext(userId) {
+  const [tasks, goals, habits, expenses, automations, notesCount] = await Promise.all([
+    Task.find({ user: userId }).sort({ createdAt: -1 }).limit(15).select('title status priority dueDate'),
+    Goal.find({ user: userId, completed: false }).sort({ deadline: 1 }).limit(5).select('title progress deadline'),
+    Habit.find({ user: userId }).limit(10).select('name streak tracking'),
+    Expense.find({ user: userId }).select('type amount category'),
+    Automation.find({ user: userId }).limit(10).select('name enabled triggerType actionType'),
+    Note.countDocuments({ user: userId })
+  ]);
+
+  let totalIncome = 0;
+  let totalExpense = 0;
+  expenses.forEach(e => {
+    if (e.type === 'Income') totalIncome += e.amount;
+    else totalExpense += e.amount;
+  });
+
+  const pendingTasks = tasks.filter(t => t.status !== 'Completed');
+
+  return {
+    pendingTasksCount: pendingTasks.length,
+    pendingTaskTitles: pendingTasks.slice(0, 6).map(t => `${t.title} (${t.priority})`),
+    goals: goals.map(g => `${g.title} (${g.progress}%)`),
+    habits: habits.map(h => `${h.name} (streak ${h.streak})`),
+    balance: totalIncome - totalExpense,
+    totalIncome,
+    totalExpense,
+    notesCount,
+    automations
+  };
+}
+
+async function executeSingleAction(action, payload = {}, userId) {
+  if (action === 'ADD_HABIT') {
+    const habitName = String(payload.name || 'New Habit').trim();
+    await Habit.create({ user: userId, name: habitName });
+    return { action, payload: { name: habitName } };
+  }
+
+  if (action === 'CHECKIN_HABIT') {
+    const query = String(payload.name || '').trim().toLowerCase();
+    const habits = await Habit.find({ user: userId });
+    const match = habits.find(h => h.name.toLowerCase().includes(query)) || habits[0];
+    if (match) {
+      const todayStr = new Date().toDateString();
+      const alreadyDone = (match.tracking || []).some(d => new Date(d).toDateString() === todayStr);
+      if (!alreadyDone) {
+        match.tracking.push(new Date());
+        match.streak = (match.streak || 0) + 1;
+        await match.save();
+      }
+      return { action, payload: { name: match.name, streak: match.streak, alreadyDone } };
+    }
+    return { action: 'CHAT', payload: {} };
+  }
+
+  if (action === 'ADD_TASK') {
+    const taskTitle = String(payload.title || 'New Task').trim().slice(0, 100);
+    const priority = ['Low', 'Medium', 'High'].includes(payload.priority) ? payload.priority : 'Medium';
+    await Task.create({
+      user: userId,
+      title: taskTitle,
+      priority,
+      status: 'To Do'
+    });
+    return { action, payload: { title: taskTitle, priority } };
+  }
+
+  if (action === 'COMPLETE_TASK') {
+    const query = String(payload.title || '').trim().toLowerCase();
+    const tasks = await Task.find({ user: userId, status: { $ne: 'Completed' } });
+    const match = tasks.find(t => t.title.toLowerCase().includes(query)) || (query === '' ? tasks[0] : null);
+    if (match) {
+      match.status = 'Completed';
+      await match.save();
+      return { action, payload: { title: match.title, _id: match._id } };
+    }
+    return { action: 'CHAT', payload: {} };
+  }
+
+  if (action === 'ADD_GOAL') {
+    const goalTitle = String(payload.title || 'New Goal').trim().slice(0, 100);
+    await Goal.create({
+      user: userId,
+      title: goalTitle,
+      deadline: new Date(new Date().setMonth(new Date().getMonth() + 1))
+    });
+    return { action, payload: { title: goalTitle } };
+  }
+
+  if (action === 'UPDATE_GOAL') {
+    const query = String(payload.title || '').trim().toLowerCase();
+    const progress = Math.max(0, Math.min(100, Number(payload.progress) || 0));
+    const goals = await Goal.find({ user: userId, completed: false });
+    const match = goals.find(g => g.title.toLowerCase().includes(query));
+    if (match) {
+      match.progress = progress;
+      if (progress >= 100) match.completed = true;
+      await match.save();
+      return { action, payload: { title: match.title, progress } };
+    }
+    return { action: 'CHAT', payload: {} };
+  }
+
+  if (action === 'ADD_EXPENSE') {
+    const amount = Number(payload.amount);
+    if (!isNaN(amount) && amount > 0) {
+      await Expense.create({
+        user: userId,
+        amount,
+        category: String(payload.category || 'General').trim(),
+        type: payload.type === 'Income' ? 'Income' : 'Expense',
+        description: String(payload.description || '')
+      });
+    }
+    return { action, payload };
+  }
+
+  if (action === 'ADD_NOTE') {
+    const title = String(payload.title || 'Quick Note').trim().slice(0, 100);
+    const content = String(payload.content || title).trim();
+    await Note.create({ user: userId, title, content });
+    return { action, payload: { title, content } };
+  }
+
+  if (action === 'CREATE_AUTOMATION') {
+    const validTriggers = ['schedule', 'task_completed', 'habit_checked_in', 'goal_reached', 'expense_added', 'pomodoro_completed', 'app_opened'];
+    const validActions = ['ADD_TASK', 'ADD_NOTE', 'ADD_EXPENSE', 'START_POMODORO', 'NOTIFY'];
+    const triggerType = validTriggers.includes(payload.triggerType) ? payload.triggerType : 'schedule';
+    const actionType = validActions.includes(payload.actionType) ? payload.actionType : 'ADD_TASK';
+
+    const auto = await Automation.create({
+      user: userId,
+      name: String(payload.name || 'Sage Automation').trim().slice(0, 100),
+      triggerType,
+      triggerConfig: payload.triggerConfig || {},
+      actionType,
+      actionPayload: payload.actionPayload || { title: 'Automated task', priority: 'Medium' }
+    });
+    return { action, payload: { automation: auto } };
+  }
+
+  if (action === 'NAVIGATE' && payload.tab) {
+    const tab = normalizeTab(payload.tab);
+    return { action, payload: { tab: tab || 'dashboard' } };
+  }
+
+  return { action, payload };
+}
 
 exports.processCommand = async (req, res) => {
   try {
-    const { command } = req.body;
-    const userId = req.user.id;
+    const { command, history = [] } = req.body;
+    const userId = req.user._id;
 
-    if (!command) {
+    if (!command || typeof command !== 'string' || !command.trim()) {
       return res.status(400).json({ success: false, message: 'No command provided' });
     }
 
-    const prompt = `You are "Sage", an elite global AI assistant for a productivity and fitness app called ProductiveX.
-The user just said this to you: "${command}"
+    const trimmedCommand = command.trim();
+    const context = await buildWorkspaceContext(userId);
+    const ai = getGroqClient();
 
-Your job is to parse their intent and return a STRICT JSON object telling the frontend what to do.
-The JSON must have this exact structure:
+    let responseJSON = null;
+
+    if (ai) {
+      const systemPrompt = `You are "Sage", an elite AI productivity assistant and automation engine for ProductiveX.
+Current workspace state for this user:
+- Pending Tasks (${context.pendingTasksCount}): ${context.pendingTaskTitles.join(', ') || 'None'}
+- Active Goals: ${context.goals.join(', ') || 'None'}
+- Tracked Habits: ${context.habits.join(', ') || 'None'}
+- Finance: Income ₹${context.totalIncome}, Expense ₹${context.totalExpense}, Balance ₹${context.balance}
+- Notes count: ${context.notesCount}
+- Automations (${context.automations.length}): ${context.automations.map(a => `${a.name} [${a.triggerType}->${a.actionType}, ${a.enabled ? 'ON' : 'OFF'}]`).join('; ') || 'None'}
+
+Respond with a STRICT JSON object:
 {
-  "action": "NAVIGATE" | "ADD_HABIT" | "ADD_TASK" | "ADD_GOAL" | "ADD_EXPENSE" | "START_POMODORO" | "PAUSE_POMODORO" | "RESET_POMODORO" | "EDIT_FITNESS" | "CHAT" | "ERROR",
-  "payload": {
-    // For NAVIGATE: { "tab": "dashboard" | "tasks" | "habits" | "pomodoro" | "fitness" | "goals" }
-    // For ADD_HABIT: { "name": "habit name", "frequency": "Daily" | "Weekly" }
-    // For ADD_TASK: { "title": "task title" }
-    // For ADD_GOAL: { "title": "goal title" }
-    // For ADD_EXPENSE: { "amount": number, "category": "category name", "type": "Expense" | "Income", "description": "optional description" }
-    // For START_POMODORO: { "minutes": number }
-    // For EDIT_FITNESS: { "prompt": "the user's request regarding their workout or nutrition" }
-    // For CHAT: {} (Leave empty, put your response in the top-level "message" field below)
-  },
-  "message": "A short, friendly conversational response acknowledging what you just did, OR your full conversational reply if action is CHAT. Always populate this field!"
+  "actions": [
+    {
+      "action": "NAVIGATE" | "ADD_TASK" | "COMPLETE_TASK" | "ADD_HABIT" | "CHECKIN_HABIT" | "ADD_GOAL" | "UPDATE_GOAL" | "ADD_EXPENSE" | "ADD_NOTE" | "START_POMODORO" | "PAUSE_POMODORO" | "RESET_POMODORO" | "SET_THEME" | "CREATE_AUTOMATION" | "LIST_AUTOMATIONS" | "EDIT_FITNESS" | "CHAT",
+      "payload": {}
+    }
+  ],
+  "message": "Concise, helpful conversational reply."
 }
 
-Rules:
-- If they ask to go somewhere, use NAVIGATE.
-- If they ask to add a habit, use ADD_HABIT.
-- If they ask to add a task, use ADD_TASK.
-- If they ask to add a goal, use ADD_GOAL.
-- If they ask to add an expense or income, use ADD_EXPENSE.
-- If they ask to set a timer or start focus or resume, use START_POMODORO.
-- If they ask to pause or stop the timer, use PAUSE_POMODORO.
-- If they ask to reset the timer, use RESET_POMODORO.
-- If they ask to change or edit their workout, fitness, or nutrition plan, use EDIT_FITNESS.
-- If it's a general question or greeting (e.g. "Hey Sage", "How are you"), use CHAT.
-- Be concise.
-`;
+Payload schemas:
+- NAVIGATE: { "tab": "dashboard"|"tasks"|"expenses"|"goals"|"habits"|"notes"|"pomodoro"|"fitness"|"settings" }
+- ADD_TASK: { "title": string, "priority": "Low"|"Medium"|"High" }
+- COMPLETE_TASK: { "title": string }
+- ADD_HABIT: { "name": string }
+- CHECKIN_HABIT: { "name": string }
+- ADD_GOAL: { "title": string }
+- UPDATE_GOAL: { "title": string, "progress": number }
+- ADD_EXPENSE: { "amount": number, "category": string, "type": "Expense"|"Income", "description": string }
+- ADD_NOTE: { "title": string, "content": string }
+- START_POMODORO: { "minutes": number }
+- SET_THEME: { "theme": "dark"|"light" }
+- CREATE_AUTOMATION: { "name": string, "triggerType": "schedule"|"task_completed"|"habit_checked_in"|"goal_reached"|"expense_added"|"pomodoro_completed"|"app_opened", "triggerConfig": { "time": "HH:MM", "minAmount": number, "keyword": string }, "actionType": "ADD_TASK"|"ADD_NOTE"|"ADD_EXPENSE"|"START_POMODORO"|"NOTIFY", "actionPayload": { "title": string, "priority": "Medium", "content": string, "minutes": number, "message": string } }
+- EDIT_FITNESS: { "prompt": string }
+- CHAT / LIST_AUTOMATIONS / PAUSE_POMODORO / RESET_POMODORO: {}`;
 
-    let responseJSON;
-    try {
-      const response = await ai.chat.completions.create({
-        messages: [{ role: 'user', content: prompt }],
-        model: 'qwen/qwen3.8-27b',
-        response_format: { type: 'json_object' }
-      });
+      const messages = [{ role: 'system', content: systemPrompt }];
+      if (Array.isArray(history)) {
+        history.slice(-6).forEach(msg => {
+          if (msg && (msg.role === 'user' || msg.role === 'assistant') && typeof msg.content === 'string') {
+            messages.push({ role: msg.role, content: msg.content.slice(0, 500) });
+          }
+        });
+      }
+      messages.push({ role: 'user', content: trimmedCommand });
 
-      let responseText = response.choices[0].message.content;
-      responseText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-      responseJSON = JSON.parse(responseText);
-    } catch (aiError) {
-      console.error('Groq AI Parse Error:', aiError);
-      return res.status(500).json({ success: false, message: 'AI Error: ' + aiError.message });
+      for (const modelName of DEFAULT_GROQ_MODELS) {
+        try {
+          const response = await ai.chat.completions.create({
+            messages,
+            model: modelName,
+            response_format: { type: 'json_object' }
+          });
+
+          let responseText = response.choices[0].message.content || '{}';
+          responseText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
+          responseJSON = JSON.parse(responseText);
+          break;
+        } catch (aiError) {
+          console.error(`Groq AI Error (${modelName}):`, aiError.message);
+        }
+      }
     }
 
-    // Execute backend logic based on intent
-    const action = responseJSON.action;
-    const payload = responseJSON.payload || {};
-    
-    if (action === 'ADD_HABIT') {
-      const newHabit = new Habit({
-        user: userId,
-        name: payload.name || 'New Habit',
-        frequency: payload.frequency || 'Daily'
-      });
-      await newHabit.save();
-    } else if (action === 'ADD_TASK') {
-      const newTask = new Task({
-        user: userId,
-        title: payload.title || 'New Task',
-        status: 'To Do'
-      });
-      await newTask.save();
-    } else if (action === 'ADD_GOAL') {
-      const newGoal = new Goal({
-        user: userId,
-        title: payload.title || 'New Goal',
-        deadline: new Date(new Date().setMonth(new Date().getMonth() + 1)) // default 1 month
-      });
-      await newGoal.save();
-    } else if (action === 'ADD_EXPENSE') {
-      const newExpense = new Expense({
-        user: userId,
-        amount: payload.amount || 0,
-        category: payload.category || 'General',
-        type: payload.type || 'Expense',
-        description: payload.description || ''
-      });
-      await newExpense.save();
+    // Fallback to deterministic local NLU parser if Groq is unconfigured or errored
+    if (!responseJSON) {
+      responseJSON = parseCommandLocally(trimmedCommand, context);
     }
-    
-    res.status(200).json({ 
-      success: true, 
-      data: responseJSON 
+
+    // Normalize single-action or multi-action output
+    const rawActions = Array.isArray(responseJSON.actions) && responseJSON.actions.length > 0
+      ? responseJSON.actions
+      : [{ action: responseJSON.action || 'CHAT', payload: responseJSON.payload || {} }];
+
+    const executedActions = [];
+    for (const item of rawActions) {
+      const result = await executeSingleAction(item.action, item.payload || {}, userId);
+      executedActions.push(result);
+    }
+
+    const primary = executedActions[0] || { action: 'CHAT', payload: {} };
+
+    res.status(200).json({
+      success: true,
+      data: {
+        action: primary.action,
+        payload: primary.payload,
+        actions: executedActions,
+        message: responseJSON.message || 'Done!'
+      }
     });
-
   } catch (error) {
     console.error('AI Controller Error:', error);
     res.status(500).json({ success: false, message: 'Server Error: ' + error.message });
   }
+};
+
+exports._helpers = {
+  parseCommandLocally,
+  normalizeTab
 };

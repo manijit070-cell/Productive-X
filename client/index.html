@@ -13,14 +13,14 @@
   <link rel="stylesheet" href="css/components.css?v=3">
   <style>
     .auth-container {
-      height: 100vh;
+      min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
       background: var(--bg-gradient);
       padding: 1.5rem;
       position: relative;
-      overflow: hidden;
+      overflow-y: auto;
     }
     .auth-container::before {
       content: '';
@@ -157,13 +157,18 @@
       <!-- Verify OTP Form (Step 2 - Shared) -->
       <form id="verify-otp-form" class="toggle-form">
         <div id="verify-error" style="color: var(--danger-color); font-size: 0.9rem; margin-bottom: 1rem; text-align: center;"></div>
-        <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 1rem;">We've sent a 6-digit secure code to your email.</p>
+        <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 1rem;">
+          We've sent a 6-digit secure code to <strong id="otp-email-display" style="color: var(--text-main);">your email</strong>.
+        </p>
         <div class="form-group">
           <label class="form-label">Secure Code</label>
-          <input type="text" id="login-otp" class="form-control" required placeholder="000000" maxlength="6" style="text-align: center; font-size: 1.5rem; letter-spacing: 0.5rem; font-weight: bold;">
+          <input type="text" id="login-otp" class="form-control" required placeholder="000000" maxlength="6" inputmode="numeric" style="text-align: center; font-size: 1.5rem; letter-spacing: 0.5rem; font-weight: bold;">
         </div>
         <button type="submit" class="btn btn-primary" id="btn-verify-otp" style="width: 100%; margin-top: 1rem;">
           <i class="fa-solid fa-shield-check"></i> Verify & Continue
+        </button>
+        <button type="button" class="btn btn-secondary" id="btn-resend-otp" style="width: 100%; margin-top: 0.5rem;">
+          Resend Code
         </button>
         <button type="button" class="btn btn-outline" id="btn-back-to-email" style="width: 100%; margin-top: 0.5rem;">
           Go Back
