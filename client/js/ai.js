@@ -23,6 +23,8 @@ export function initAI() {
   const isAndroid = /Android/i.test(navigator.userAgent || '');
 
   let isListening = false;
+  let isRecognitionStarting = false;
+  let lastStartHadGesture = false;
   let manualVoice = false;
   let isSpeaking = false;
   let isSubmitting = false;
@@ -575,21 +577,42 @@ export function initAI() {
     }, durationMs);
   }
 
+  function safeStartRecognition(withGesture = false) {
+    if (!SpeechRecognitionCtor || isListening || isRecognitionStarting || isSpeaking || isSubmitting || isAudioRecording) {
+      return false;
+    }
+    if (withGesture) {
+      hasUserGesture = true;
+      window.hasMicPermissionError = false;
+    }
+    lastStartHadGesture = Boolean(withGesture || hasUserGesture);
+    isRecognitionStarting = true;
+    try {
+      if (!recognition) initSpeechEngine();
+      recognition.start();
+      return true;
+    } catch (_) {
+      initSpeechEngine();
+      try {
+        recognition.start();
+        return true;
+      } catch (_) {
+        isRecognitionStarting = false;
+        return false;
+      }
+    }
+  }
+
   function scheduleRecognitionRestart(delayMs = 450) {
     const shouldKeepListening = wakeWordEnabled || manualVoice || wakeWordTriggered || isVoiceSession;
-    if (!SpeechRecognitionCtor || !shouldKeepListening || isSpeaking || isSubmitting || isAudioRecording || window.hasMicPermissionError) {
+    if (!SpeechRecognitionCtor || !shouldKeepListening || isListening || isRecognitionStarting || isSpeaking || isSubmitting || isAudioRecording || window.hasMicPermissionError) {
       return;
     }
     clearTimeout(restartTimeout);
     restartTimeout = setTimeout(() => {
       const stillShouldListen = wakeWordEnabled || manualVoice || wakeWordTriggered || isVoiceSession;
-      if (isListening || isSpeaking || isSubmitting || isAudioRecording || !stillShouldListen || window.hasMicPermissionError) return;
-      try {
-        recognition.start();
-      } catch (_) {
-        initSpeechEngine();
-        try { recognition.start(); } catch (_) {}
-      }
+      if (isListening || isRecognitionStarting || isSpeaking || isSubmitting || isAudioRecording || !stillShouldListen || window.hasMicPermissionError) return;
+      safeStartRecognition(hasUserGesture);
     }, delayMs);
   }
 
@@ -829,6 +852,7 @@ export function initAI() {
 
     recognition.onstart = () => {
       isListening = true;
+      isRecognitionStarting = false;
       micStartedOnce = true;
       window.hasMicPermissionError = false;
       detachGestureListeners?.();
@@ -882,7 +906,7 @@ export function initAI() {
         if (isFinal) {
           if (command.length > 0) {
             submitVoiceCommand(command);
-          } else if (conversationPhase !== 'listening_help_reply') {
+          } else if (conversationPhase !== 'listening_help_reply' && conversationPhase !== 'listening_command') {
             // User said only "Hey Sage" — keep listening window active for next utterance
             activateListeningMode();
           }
@@ -894,6 +918,7 @@ export function initAI() {
     };
 
     recognition.onerror = (event) => {
+      isRecognitionStarting = false;
       if (event.error !== 'aborted' && event.error !== 'no-speech') {
         console.error('Speech recognition error:', event.error);
       }
@@ -901,8 +926,8 @@ export function initAI() {
         isListening = false;
         clearTimeout(restartTimeout);
         resetVoiceSession();
-        // Only lock out retries if permission failed after a real user gesture (not pre-gesture boot block)
-        if (hasUserGesture || event.error === 'audio-capture') {
+        // Only lock out retries if THIS failing start() ran with a real user gesture (never pre-gesture boot)
+        if (lastStartHadGesture || event.error === 'audio-capture') {
           window.hasMicPermissionError = true;
           detachGestureListeners?.();
         }
@@ -911,6 +936,7 @@ export function initAI() {
 
     recognition.onend = () => {
       isListening = false;
+      isRecognitionStarting = false;
       if (botIcon) botIcon.style.boxShadow = '';
       if (micBtn && !manualVoice && !wakeWordTriggered) {
         micBtn.style.color = 'var(--text-muted)';
@@ -949,29 +975,17 @@ export function initAI() {
         playBeep();
         showToast('Listening... speak your command!', 'success');
         if (!canRecordAudio() && !isListening) {
-          try {
-            recognition.start();
-          } catch (_) {
-            initSpeechEngine();
-            try { recognition.start(); } catch (_) {}
-          }
+          safeStartRecognition(true);
         }
       };
     }
 
-    const gestureEvents = ['pointerdown', 'click', 'keydown', 'touchend'];
+    const gestureEvents = ['click', 'keydown', 'touchend'];
     const startOnInteraction = () => {
       hasUserGesture = true;
       unlockAudio();
-      if (!wakeWordEnabled || isListening || isSpeaking || isSubmitting || isAudioRecording) return;
-      window.hasMicPermissionError = false;
-      try {
-        if (!recognition) initSpeechEngine();
-        recognition.start();
-      } catch (_) {
-        initSpeechEngine();
-        try { recognition.start(); } catch (_) {}
-      }
+      if (!wakeWordEnabled || isListening || isRecognitionStarting || isSpeaking || isSubmitting || isAudioRecording) return;
+      safeStartRecognition(true);
     };
 
     detachGestureListeners = () => {
@@ -979,11 +993,21 @@ export function initAI() {
     };
 
     if (wakeWordEnabled) {
-      try {
-        recognition.start();
-      } catch (_) {}
-
       gestureEvents.forEach((evt) => document.addEventListener(evt, startOnInteraction, { capture: true, passive: true }));
+
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        navigator.permissions.query({ name: 'microphone' })
+          .then((status) => {
+            if (wakeWordEnabled && (status.state === 'granted' || hasUserGesture)) {
+              safeStartRecognition(hasUserGesture);
+            }
+          })
+          .catch(() => {
+            safeStartRecognition(hasUserGesture);
+          });
+      } else {
+        safeStartRecognition(hasUserGesture);
+      }
     }
 
     // Watchdog pacemaker
