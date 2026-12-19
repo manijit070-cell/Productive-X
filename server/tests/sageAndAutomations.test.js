@@ -8,7 +8,7 @@ const { _helpers: autoHelpers } = require('../controllers/automationController')
 
 test('detectWakeWord detects Sage variants accurately without substring false positives', async () => {
   const wakewordSource = fs.readFileSync(path.resolve(__dirname, '../../client/js/wakeword.js'), 'utf8');
-  const { detectWakeWord, isCancelCommand } = await import(
+  const { detectWakeWord, isCancelCommand, isFarewellCommand } = await import(
     `data:text/javascript;base64,${Buffer.from(wakewordSource, 'utf8').toString('base64')}`
   );
 
@@ -47,6 +47,13 @@ test('detectWakeWord detects Sage variants accurately without substring false po
   assert.equal(isCancelCommand('stop listening'), true);
   assert.equal(isCancelCommand('Never mind.'), true);
   assert.equal(isCancelCommand('add task buy coffee'), false);
+
+  // Farewell / dismissal commands
+  for (const byePhrase of ['bye', 'Goodbye Sage', 'ok thanks, bye!', 'see you later', 'you can go now', "that's all thanks"]) {
+    assert.equal(isFarewellCommand(byePhrase), true, `Expected farewell match for: "${byePhrase}"`);
+  }
+  assert.equal(isFarewellCommand('add a task to buy goodbye card'), false);
+  assert.equal(isFarewellCommand('open expenses'), false);
 });
 
 test('aiController local NLU handles single, compound, summary, and automation commands', () => {
@@ -116,6 +123,11 @@ test('aiController local NLU handles single, compound, summary, and automation c
   assert.equal(autoTaskDone.payload.triggerType, 'task_completed');
   assert.equal(autoTaskDone.payload.actionType, 'ADD_NOTE');
   assert.equal(autoTaskDone.payload.actionPayload.title, 'Celebrate');
+
+  // Farewell intent sets endSession=true
+  const farewell = aiHelpers.parseCommandLocally('ok thanks bye', ctx);
+  assert.equal(farewell.action, 'CHAT');
+  assert.equal(farewell.endSession, true);
 
   // JSON normalization (<think> stripping and flat payload keys)
   const parsedThink = aiHelpers.extractJsonObject('<think>reasoning</think>\n```json\n{"action":"NAVIGATE","tab":"tasks","message":"Opening"}\n```');

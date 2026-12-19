@@ -7,6 +7,12 @@ const Note = require('../models/Note');
 const Automation = require('../models/Automation');
 
 const VALID_TABS = new Set(['dashboard', 'tasks', 'expenses', 'goals', 'habits', 'notes', 'pomodoro', 'fitness', 'settings']);
+const FAREWELL_TEXT_REGEX = /^(?:(?:ok|okay|alright|all\s+right|well|thanks|thank\s+you|thanks\s+a\s+lot|thank\s+you\s+so\s+much|got\s+it|cool|great|awesome|no|nope|nah|hey|hi)[\s,!.]*)*(?:bye(?:\s+bye)?|good\s*bye|good\s*night|see\s+(?:you|ya)(?:\s+(?:later|soon|tomorrow))?|catch\s+you\s+later|talk\s+to\s+you\s+later|ttyl|take\s+care|cya|peace\s+out|i'?m\s+done|i\s+am\s+done|we'?re\s+done|that'?s\s+(?:all|it)|that\s+is\s+all|nothing\s+else|you\s+(?:can|may)\s+(?:go|leave|stop|close)(?:\s+now)?|go\s+away|exit|close(?:\s+sage)?|sign\s+off|power\s+off|shut\s+down)(?:[\s,!.]*(?:sage|thanks|thank\s+you|for\s+now|now|please|buddy|friend))*[.!?]*$/i;
+
+function isFarewellMessage(rawText) {
+  const text = String(rawText || '').trim();
+  return Boolean(text && FAREWELL_TEXT_REGEX.test(text));
+}
 
 function normalizeTab(raw) {
   const t = String(raw || '').toLowerCase().trim().replace(/[^a-z-]/g, '');
@@ -106,6 +112,15 @@ function parseCommandLocally(commandText, context = {}) {
 function parseSingleClauseLocally(rawText, context = {}) {
   const text = stripLeadingPolitePrefixes(rawText);
   const lower = text.toLowerCase().trim();
+
+  if (isFarewellMessage(rawText) || isFarewellMessage(text)) {
+    return {
+      action: 'CHAT',
+      payload: {},
+      endSession: true,
+      message: 'Goodbye! Let me know whenever you need me.'
+    };
+  }
 
   // Theme switching
   if (/\b(light|dark)\s*(mode|theme)\b/i.test(lower)) {
@@ -515,8 +530,11 @@ Respond with a STRICT JSON object:
       "payload": {}
     }
   ],
-  "message": "Concise, helpful conversational reply."
+  "message": "Concise, helpful conversational reply.",
+  "endSession": false
 }
+
+Set "endSession": true ONLY when the user is saying goodbye, dismissing you, or ending the conversation (e.g., "bye", "goodbye", "see you", "that's all", "I'm done", "you can go"). Otherwise false.
 
 Payload schemas:
 - NAVIGATE: { "tab": "dashboard"|"tasks"|"expenses"|"goals"|"habits"|"notes"|"pomodoro"|"fitness"|"settings" }
@@ -592,6 +610,10 @@ Payload schemas:
     }
 
     const primary = executedActions[0] || { action: 'CHAT', payload: {} };
+    const endSession = Boolean(
+      responseJSON.endSession ||
+      (primary.action === 'CHAT' && isFarewellMessage(trimmedCommand))
+    );
 
     res.status(200).json({
       success: true,
@@ -599,7 +621,8 @@ Payload schemas:
         action: primary.action,
         payload: primary.payload,
         actions: executedActions,
-        message: responseJSON.message || 'Done!'
+        message: responseJSON.message || 'Done!',
+        endSession
       }
     });
   } catch (error) {

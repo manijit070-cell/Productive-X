@@ -1,6 +1,6 @@
 import { api } from './api.js';
 import { showToast } from './components/ui.js';
-import { detectWakeWord, isCancelCommand } from './wakeword.js';
+import { detectWakeWord, isCancelCommand, isFarewellCommand } from './wakeword.js';
 
 export function initAI() {
   const botIcon = document.getElementById('ai-chat-bot-icon');
@@ -161,7 +161,7 @@ export function initAI() {
     const norm = normalizeReply(text);
     if (!norm) return false;
     const declinePatterns = [
-      /^(no|nope|nah|na|not really|nothing|nothing else|all good|that'?s all|that is all|no thanks|no thank you|no need|bye|goodbye)(\s+(sage|thanks|thank you|for now|i'?m good|im good|i am good))?$/,
+      /^(no|nope|nah|na|not really|nothing|nothing else|all good|that'?s all|that is all|no thanks|no thank you|no need)(\s+(sage|thanks|thank you|for now|i'?m good|im good|i am good))?$/,
       /^(no,?\s*)?(i'?m|im|i am)\s+(good|fine|done|okay|ok|all set)(\s+(thanks|thank you))?$/,
       /^(no|nope|nah),?\s+(i\s+(don'?t|do not)|not right now|all good|nothing|that'?s it).*$/,
       /^(that'?s\s+it|all\s+set|we'?re\s+good|were\s+good)(\s+(thanks|thank you))?$/
@@ -172,6 +172,11 @@ export function initAI() {
   function isBareAffirmative(text) {
     const norm = normalizeReply(text);
     return /^(yes|yeah|yep|yup|sure|ok|okay|please|yes please|uh huh|go ahead)$/.test(norm);
+  }
+
+  function looksLikeFarewellReply(text) {
+    const norm = normalizeReply(text);
+    return /^(?:good\s*bye|bye(?:\s+bye)?|see\s+(?:you|ya)|take\s+care|good\s*night|catch\s+you\s+later|talk\s+to\s+you\s+later|have\s+a\s+(?:great|good|wonderful|nice)\s+(?:day|evening|night|one))\b/i.test(norm);
   }
 
   function resetVoiceSession() {
@@ -333,13 +338,34 @@ export function initAI() {
       return;
     }
 
-    if (isCancelCommand(cleaned) || ((conversationPhase === 'awaiting_help_reply' || conversationPhase === 'listening_help_reply' || conversationPhase === 'grace_listening') && isDeclineReply(cleaned))) {
+    const inHelpReply = conversationPhase === 'awaiting_help_reply' || conversationPhase === 'listening_help_reply';
+
+    if (isFarewellCommand(cleaned)) {
+      wakeWordTriggered = false;
+      manualVoice = false;
+      conversationPhase = 'farewell';
+      if (inHelpReply && voiceMuted) {
+        try { recognition?.abort(); } catch (_) {}
+        resetVoiceSession();
+        return;
+      }
+      isSpeaking = true;
+      try { recognition?.abort(); } catch (_) {}
+      const byeMsg = 'Goodbye!';
+      appendChatMessage('user', cleaned);
+      appendChatMessage('assistant', byeMsg);
+      showOverlay(byeMsg, 'speaking');
+      speakContent(byeMsg, { mode: 'farewell', followUp: false, isVoice: true });
+      return;
+    }
+
+    if (isCancelCommand(cleaned) || (inHelpReply && isDeclineReply(cleaned)) || (conversationPhase === 'grace_listening' && isDeclineReply(cleaned))) {
       resetVoiceSession();
       showToast('Sage listening closed');
       return;
     }
 
-    if ((conversationPhase === 'awaiting_help_reply' || conversationPhase === 'listening_help_reply') && isBareAffirmative(cleaned)) {
+    if (inHelpReply && isBareAffirmative(cleaned)) {
       activateListeningMode();
       try { recognition?.abort(); } catch (_) {}
       return;
@@ -455,7 +481,7 @@ export function initAI() {
         micBtn.style.color = 'var(--text-muted)';
       }
 
-      if (isSpeaking || isSubmitting || conversationPhase === 'speaking' || conversationPhase === 'asking_help') {
+      if (isSpeaking || isSubmitting || conversationPhase === 'speaking' || conversationPhase === 'asking_help' || conversationPhase === 'farewell') {
         return;
       }
 
@@ -558,12 +584,14 @@ export function initAI() {
       if (botIcon) botIcon.classList.remove('ai-processing');
 
       if (res.success && res.data) {
-        const { action, payload, actions, message } = res.data;
+        const { action, payload, actions, message, endSession } = res.data;
         const aiMessage = message || (payload && payload.message);
         const actionList = Array.isArray(actions) && actions.length > 0
           ? actions
           : [{ action, payload }];
         const hasEditFitness = actionList.some(item => item.action === 'EDIT_FITNESS');
+        const primaryAction = actionList[0]?.action || action;
+        const isFarewell = Boolean(endSession) || isFarewellCommand(commandText) || (primaryAction === 'CHAT' && looksLikeFarewellReply(aiMessage));
 
         chatHistory.push({ role: 'user', content: commandText });
         if (aiMessage) chatHistory.push({ role: 'assistant', content: aiMessage });
@@ -574,17 +602,20 @@ export function initAI() {
           if (fromVoice || !voiceMuted) {
             showOverlay(aiMessage, 'speaking');
             speakContent(aiMessage, {
-              mode: 'response',
-              followUp: !hasEditFitness,
+              mode: isFarewell ? 'farewell' : 'response',
+              followUp: !hasEditFitness && !isFarewell,
               isVoice: Boolean(fromVoice)
             });
+          } else if (isFarewell) {
+            resetVoiceSession();
           } else if (fromVoice) {
             startGraceWait();
           } else {
             hideOverlay();
           }
         } else if (!hasEditFitness) {
-          if (fromVoice) startGraceWait();
+          if (isFarewell) resetVoiceSession();
+          else if (fromVoice) startGraceWait();
           else resetVoiceSession();
         }
 
@@ -715,6 +746,12 @@ export function initAI() {
         siriText.scrollTop = siriText.scrollHeight;
       }
 
+      if (mode === 'farewell') {
+        resetVoiceSession();
+        scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+        return;
+      }
+
       if (mode === 'help_prompt') {
         startHelpReplyWindow();
         return;
@@ -745,7 +782,9 @@ export function initAI() {
     };
 
     if (voiceMuted || !('speechSynthesis' in window)) {
-      if (isVoice && followUp && mode !== 'help_prompt') {
+      if (mode === 'farewell') {
+        overlayHideTimeout = setTimeout(resetVoiceSession, 1200);
+      } else if (isVoice && followUp && mode !== 'help_prompt') {
         startGraceWait();
       } else if (mode === 'help_prompt') {
         startHelpReplyWindow();
