@@ -597,7 +597,7 @@ Payload schemas:
 
       for (const modelName of GEMINI_MODELS) {
         const ac = new AbortController();
-        const timeoutId = setTimeout(() => ac.abort(), 8500);
+        const timeoutId = setTimeout(() => ac.abort(), 6000);
         try {
           const response = await ai.models.generateContent({
             model: modelName,
@@ -666,7 +666,7 @@ Payload schemas:
     const ttsPromise = (wantVoice && replyMessage)
       ? Promise.race([
           synthesizeSpeechBuffer(replyMessage, { language: detectedLanguage, voice }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('Inline TTS timeout')), 4500))
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Inline TTS timeout')), 3500))
         ]).catch((ttsErr) => {
           console.error('Inline TTS fallback:', ttsErr.message);
           return null;

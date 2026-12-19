@@ -10,38 +10,37 @@ const CURATED_VOICES = [
   { id: 'en-AU-WilliamMultilingualNeural', label: 'William — Australian Multilingual (Male)', lang: 'en', gender: 'Male', multilingual: true },
   { id: 'en-IN-NeerjaNeural', label: 'Neerja — Indian English (Female)', lang: 'en', gender: 'Female', multilingual: false },
   { id: 'en-IN-PrabhatNeural', label: 'Prabhat — Indian English (Male)', lang: 'en', gender: 'Male', multilingual: false },
-  { id: 'en-GB-SoniaNeural', label: 'Sonia — British English (Female)', lang: 'en', gender: 'Female', multilingual: false },
+  { id: 'en-GB-HollieNeural', label: 'Hollie — British English (Female)', lang: 'en', gender: 'Female', multilingual: false },
   { id: 'hi-IN-SwaraNeural', label: 'Swara — Hindi (Female)', lang: 'hi', gender: 'Female', multilingual: false },
   { id: 'hi-IN-MadhurNeural', label: 'Madhur — Hindi (Male)', lang: 'hi', gender: 'Male', multilingual: false },
   { id: 'es-ES-ElviraNeural', label: 'Elvira — Spanish (Female)', lang: 'es', gender: 'Female', multilingual: false },
-  { id: 'fr-FR-DeniseNeural', label: 'Denise — French (Female)', lang: 'fr', gender: 'Female', multilingual: false },
-  { id: 'de-DE-KatjaNeural', label: 'Katja — German (Female)', lang: 'de', gender: 'Female', multilingual: false },
+  { id: 'fr-FR-YvetteNeural', label: 'Yvette — French (Female)', lang: 'fr', gender: 'Female', multilingual: false },
+  { id: 'de-DE-TanjaNeural', label: 'Tanja — German (Female)', lang: 'de', gender: 'Female', multilingual: false },
   { id: 'ar-SA-ZariyahNeural', label: 'Zariyah — Arabic (Female)', lang: 'ar', gender: 'Female', multilingual: false },
   { id: 'pt-BR-ThalitaMultilingualNeural', label: 'Thalita — Portuguese Multilingual (Female)', lang: 'pt', gender: 'Female', multilingual: true },
   { id: 'ja-JP-NanamiNeural', label: 'Nanami — Japanese (Female)', lang: 'ja', gender: 'Female', multilingual: false },
   { id: 'ko-KR-HyunsuMultilingualNeural', label: 'Hyunsu — Korean Multilingual (Male)', lang: 'ko', gender: 'Male', multilingual: true },
   { id: 'zh-CN-XiaoxiaoNeural', label: 'Xiaoxiao — Chinese (Female)', lang: 'zh', gender: 'Female', multilingual: false },
-  { id: 'it-IT-ElsaNeural', label: 'Elsa — Italian (Female)', lang: 'it', gender: 'Female', multilingual: false }
+  { id: 'it-IT-IsabellaNeural', label: 'Isabella — Italian (Female)', lang: 'it', gender: 'Female', multilingual: false }
 ];
 
 const LANGUAGE_VOICE_MAP = {
   en: { Female: 'en-US-EmmaMultilingualNeural', Male: 'en-US-AndrewMultilingualNeural' },
   hi: { Female: 'hi-IN-SwaraNeural', Male: 'hi-IN-MadhurNeural' },
   es: { Female: 'es-ES-ElviraNeural', Male: 'es-ES-AlvaroNeural' },
-  fr: { Female: 'fr-FR-DeniseNeural', Male: 'fr-FR-HenriNeural' },
-  de: { Female: 'de-DE-KatjaNeural', Male: 'de-DE-ConradNeural' },
+  fr: { Female: 'fr-FR-YvetteNeural', Male: 'fr-FR-YvesNeural' },
+  de: { Female: 'de-DE-TanjaNeural', Male: 'de-DE-ChristophNeural' },
   ar: { Female: 'ar-SA-ZariyahNeural', Male: 'ar-SA-HamedNeural' },
   pt: { Female: 'pt-BR-ThalitaMultilingualNeural', Male: 'pt-BR-AntonioNeural' },
   ja: { Female: 'ja-JP-NanamiNeural', Male: 'ja-JP-KeitaNeural' },
   ko: { Female: 'ko-KR-SunHiNeural', Male: 'ko-KR-HyunsuMultilingualNeural' },
   zh: { Female: 'zh-CN-XiaoxiaoNeural', Male: 'zh-CN-YunxiNeural' },
-  it: { Female: 'it-IT-ElsaNeural', Male: 'it-IT-DiegoNeural' },
+  it: { Female: 'it-IT-IsabellaNeural', Male: 'it-IT-DiegoNeural' },
   bn: { Female: 'bn-IN-TanishaaNeural', Male: 'bn-IN-BashkarNeural' },
   ta: { Female: 'ta-IN-PallaviNeural', Male: 'ta-IN-ValluvarNeural' },
   te: { Female: 'te-IN-ShrutiNeural', Male: 'te-IN-MohanNeural' },
   mr: { Female: 'mr-IN-AarohiNeural', Male: 'mr-IN-ManoharNeural' },
   gu: { Female: 'gu-IN-DhwaniNeural', Male: 'gu-IN-NiranjanNeural' },
-  pa: { Female: 'pa-IN-GurpreetNeural', Male: 'pa-IN-GurpreetNeural' },
   ur: { Female: 'ur-PK-UzmaNeural', Male: 'ur-PK-AsadNeural' },
   ru: { Female: 'ru-RU-SvetlanaNeural', Male: 'ru-RU-DmitryNeural' },
   tr: { Female: 'tr-TR-EmelNeural', Male: 'tr-TR-AhmetNeural' },
@@ -73,7 +72,7 @@ function getPreferredGender(preferredVoice) {
   const v = String(preferredVoice || '');
   const found = CURATED_VOICES.find((item) => item.id === v);
   if (found) return found.gender;
-  if (/(Andrew|Brian|William|Prabhat|Madhur|Hyunsu|Alvaro|Henri|Conrad|Hamed|Antonio|Keita|Yunxi|Diego|Dmitry)/i.test(v)) {
+  if (/(Andrew|Brian|William|Prabhat|Madhur|Hyunsu|Alvaro|Yves|Christoph|Hamed|Antonio|Keita|Yunxi|Diego|Dmitry|Oliver)/i.test(v)) {
     return 'Male';
   }
   return 'Female';
@@ -113,15 +112,16 @@ async function synthesizeSpeechBuffer(text, { language = '', voice = '' } = {}) 
   }
 
   const selectedVoice = resolveEdgeVoice(language, voice, cleanText);
+  const candidates = selectedVoice === DEFAULT_EDGE_VOICE ? [selectedVoice] : [selectedVoice, DEFAULT_EDGE_VOICE];
   let lastError = null;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (const candidateVoice of candidates) {
     try {
       const tts = new EdgeTTS();
-      const result = await tts.generate(cleanText, selectedVoice, { timeout: 10000 });
+      const result = await tts.generate(cleanText, candidateVoice, { timeout: 6000 });
       return {
         buffer: Buffer.from(result.audio),
-        voice: selectedVoice,
+        voice: candidateVoice,
         contentType: 'audio/mpeg'
       };
     } catch (err) {

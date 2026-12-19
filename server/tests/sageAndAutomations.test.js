@@ -188,5 +188,6 @@ test('tts resolveEdgeVoice and inferLanguageFromText select natural voices per l
   assert.equal(resolveEdgeVoice('hi', 'en-US-EmmaMultilingualNeural'), 'hi-IN-SwaraNeural');
   assert.equal(resolveEdgeVoice('hi', 'en-US-AndrewMultilingualNeural'), 'hi-IN-MadhurNeural');
   assert.equal(resolveEdgeVoice('es', 'en-US-EmmaMultilingualNeural'), 'es-ES-ElviraNeural');
-  assert.equal(resolveEdgeVoice('fr', 'en-US-AndrewMultilingualNeural'), 'fr-FR-HenriNeural');
+  assert.equal(resolveEdgeVoice('fr', 'en-US-AndrewMultilingualNeural'), 'fr-FR-YvesNeural');
+  assert.equal(resolveEdgeVoice('pa', 'en-US-EmmaMultilingualNeural'), 'en-US-EmmaMultilingualNeural');
 });

@@ -503,9 +503,9 @@ export function initAI() {
               onSilenceTimeout?.();
             }
           } else {
-            if (rms < speechThreshold * 0.85) {
+            if (rms <= speechThreshold) {
               silenceMs += 50;
-              if (silenceMs >= 1050) {
+              if (silenceMs >= 650) {
                 stopFn(false);
               }
             } else {
@@ -525,7 +525,7 @@ export function initAI() {
 
     maxCapTimeout = setTimeout(() => {
       if (!stopped) stopFn(!heardSpeech);
-    }, Math.max(maxWaitForSpeechMs + 1000, 12000));
+    }, Math.max(maxWaitForSpeechMs + 1000, 9500));
 
     recorder.start();
     return true;
