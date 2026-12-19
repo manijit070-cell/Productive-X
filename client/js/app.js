@@ -37,9 +37,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   const sections = document.querySelectorAll('.module-section');
   const pageTitle = document.getElementById('page-title');
   const loadedModules = new Set();
+  const modulePromises = new Map();
   const mobileMoreModal = document.getElementById('mobile-more-modal');
 
-  window.navigateToModule = function(target) {
+  window.navigateToModule = async function(target) {
     if (!target) return;
 
     document.querySelectorAll('.nav-item, .bottom-nav-item').forEach(nav => {
@@ -72,15 +73,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (target === 'dashboard') {
-      loadDashboard();
+      await loadDashboard();
     } else if (!loadedModules.has(target)) {
-      if (target === 'tasks') import('./pages/tasks.js').then(m => { m.initTasks(); loadedModules.add('tasks'); });
-      if (target === 'expenses') import('./pages/expenses.js').then(m => { m.initExpenses(); loadedModules.add('expenses'); });
-      if (target === 'goals') import('./pages/goals.js').then(m => { m.initGoals(); loadedModules.add('goals'); });
-      if (target === 'habits') import('./pages/habits.js').then(m => { m.initHabits(); loadedModules.add('habits'); });
-      if (target === 'notes') import('./pages/notes.js').then(m => { m.initNotes(); loadedModules.add('notes'); });
-      if (target === 'pomodoro') { initPomodoro(); loadedModules.add('pomodoro'); }
-      if (target === 'fitness') { initFitness(); initAutomations(); loadedModules.add('fitness'); }
+      if (!modulePromises.has(target)) {
+        let promise = Promise.resolve();
+        if (target === 'tasks') promise = import('./pages/tasks.js').then(m => m.initTasks());
+        else if (target === 'expenses') promise = import('./pages/expenses.js').then(m => m.initExpenses());
+        else if (target === 'goals') promise = import('./pages/goals.js').then(m => m.initGoals());
+        else if (target === 'habits') promise = import('./pages/habits.js').then(m => m.initHabits());
+        else if (target === 'notes') promise = import('./pages/notes.js').then(m => m.initNotes());
+        else if (target === 'pomodoro') promise = Promise.resolve(initPomodoro());
+        else if (target === 'fitness') promise = Promise.resolve().then(() => Promise.all([initFitness(), initAutomations()]));
+
+        modulePromises.set(target, promise.then(() => {
+          loadedModules.add(target);
+        }));
+      }
+      await modulePromises.get(target);
     }
   };
 

@@ -22,23 +22,74 @@ const getGroqClient = () => {
 const VALID_TABS = new Set(['dashboard', 'tasks', 'expenses', 'goals', 'habits', 'notes', 'pomodoro', 'fitness', 'settings']);
 
 function normalizeTab(raw) {
-  const t = String(raw || '').toLowerCase().trim();
-  if (t === 'sage' || t === 'workout') return 'fitness';
-  if (t === 'focus' || t === 'timer') return 'pomodoro';
-  if (t === 'finance' || t === 'money' || t === 'budget') return 'expenses';
-  if (t === 'home' || t === 'overview') return 'dashboard';
+  const t = String(raw || '').toLowerCase().trim().replace(/[^a-z-]/g, '');
+  if (t === 'task' || t === 'tasks' || t === 'kanban' || t === 'todo' || t === 'to-do') return 'tasks';
+  if (t === 'habit' || t === 'habits' || t === 'habbit' || t === 'habbits') return 'habits';
+  if (t === 'goal' || t === 'goals' || t === 'milestone' || t === 'milestones') return 'goals';
+  if (t === 'note' || t === 'notes') return 'notes';
+  if (t === 'expense' || t === 'expenses' || t === 'finance' || t === 'money' || t === 'budget') return 'expenses';
+  if (t === 'pomodoro' || t === 'focus' || t === 'timer') return 'pomodoro';
+  if (t === 'fitness' || t === 'sage' || t === 'workout' || t === 'automation' || t === 'automations') return 'fitness';
+  if (t === 'dashboard' || t === 'home' || t === 'overview') return 'dashboard';
+  if (t === 'setting' || t === 'settings') return 'settings';
   return VALID_TABS.has(t) ? t : null;
+}
+
+function stripLeadingPolitePrefixes(text) {
+  let cleaned = String(text || '').trim();
+  const prefixRegex = /^(?:(?:hey|hi|ok|okay)\s+)?(?:sage|please|kindly|can\s+you|could\s+you|would\s+you|will\s+you|i\s+want\s+(?:you\s+)?to|i\s+need\s+(?:you\s+)?to|let'?s)\s+/i;
+  for (let i = 0; i < 3; i++) {
+    const next = cleaned.replace(prefixRegex, '').trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  return cleaned;
+}
+
+function extractJsonObject(rawText) {
+  let text = String(rawText || '');
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  text = text.replace(/```json/gi, '').replace(/```/g, '').trim();
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    const firstBrace = text.indexOf('{');
+    const lastBrace = text.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(text.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error('Invalid AI JSON response');
+  }
+}
+
+function normalizeAiActionItem(item) {
+  if (!item || typeof item !== 'object') {
+    return { action: 'CHAT', payload: {} };
+  }
+  const action = String(item.action || item.type || 'CHAT').toUpperCase().trim();
+  const payload = (item.payload && typeof item.payload === 'object') ? { ...item.payload } : {};
+
+  // Merge top-level payload properties if the LLM emitted flat keys like { action: "NAVIGATE", tab: "tasks" }
+  const topLevelKeys = ['tab', 'page', 'target', 'title', 'name', 'priority', 'amount', 'category', 'type', 'description', 'content', 'minutes', 'progress', 'theme', 'prompt', 'triggerType', 'triggerConfig', 'actionType', 'actionPayload'];
+  for (const k of topLevelKeys) {
+    if (item[k] !== undefined && payload[k] === undefined) {
+      payload[k] = item[k];
+    }
+  }
+  if (!payload.tab && (payload.page || payload.target)) {
+    payload.tab = payload.page || payload.target;
+  }
+
+  return { action, payload };
 }
 
 /**
  * Deterministic local NLU parser used when Groq API is unavailable or unconfigured,
- * and useful for instant compound command parsing.
+ * and useful for reliable offline/compound command parsing.
  */
 function parseCommandLocally(commandText, context = {}) {
-  const text = String(commandText || '').trim();
-  const lower = text.toLowerCase();
+  const text = stripLeadingPolitePrefixes(commandText);
 
-  // Handle compound commands joined by "and then" or ", then" or " and <verb>"
   const compoundParts = text.split(/\s+(?:and\s+then|,\s*then)\s+/i);
   if (compoundParts.length > 1) {
     const actions = [];
@@ -65,7 +116,8 @@ function parseCommandLocally(commandText, context = {}) {
   return parseSingleClauseLocally(text, context);
 }
 
-function parseSingleClauseLocally(text, context = {}) {
+function parseSingleClauseLocally(rawText, context = {}) {
+  const text = stripLeadingPolitePrefixes(rawText);
   const lower = text.toLowerCase().trim();
 
   // Theme switching
@@ -95,21 +147,28 @@ function parseSingleClauseLocally(text, context = {}) {
     };
   }
 
-  // Create automation
-  if (/\b(automate|automation|rule|routine)\b/i.test(lower) && /\b(create|add|set|make|when|whenever|every)\b/i.test(lower)) {
+  // Create automation (supports explicit "automation" or "when/whenever/every day at ...")
+  const isAutomationIntent =
+    (/\b(automate|automation|rule|routine)\b/i.test(lower) && /\b(create|add|set|make|when|whenever|every)\b/i.test(lower)) ||
+    /^(?:when|whenever)\s+i\s+/i.test(lower) ||
+    /^every\s+(?:day|morning|evening)\s+(?:at\s+)?\d{1,2}/i.test(lower);
+
+  if (isAutomationIntent) {
     const timeMatch = lower.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
     let triggerType = 'schedule';
     const triggerConfig = { time: '09:00', minAmount: 0, keyword: '' };
 
-    if (/\btask\b.*\b(complete|completed|done|finish)/i.test(lower)) {
+    if (/\btask\b.*\b(complete|completed|done|finish)|\b(complete|completed|done|finish)\b.*\btask\b/i.test(lower)) {
       triggerType = 'task_completed';
-    } else if (/\bhabit\b.*\b(check|complete|done)/i.test(lower)) {
+    } else if (/\b(habit|habbit)\b.*\b(check|complete|done)|\b(check|complete|done)\b.*\b(habit|habbit)\b/i.test(lower)) {
       triggerType = 'habit_checked_in';
+    } else if (/\bgoal\b.*\b(reach|complete|done|100)|\b(reach|complete)\b.*\bgoal\b/i.test(lower)) {
+      triggerType = 'goal_reached';
     } else if (/\bexpense\b/i.test(lower)) {
       triggerType = 'expense_added';
       const amtMatch = lower.match(/(?:over|above|>=|>)\s*(?:₹|rs\.?|inr|\$)?\s*(\d+)/i);
       if (amtMatch) triggerConfig.minAmount = Number(amtMatch[1]);
-    } else if (/\b(pomodoro|focus)\b.*\b(finish|complete|done|end)/i.test(lower)) {
+    } else if (/\b(pomodoro|focus)\b.*\b(finish|complete|done|end)|\b(finish|complete)\b.*\b(pomodoro|focus)\b/i.test(lower)) {
       triggerType = 'pomodoro_completed';
     } else if (/\bopen\b/i.test(lower)) {
       triggerType = 'app_opened';
@@ -122,8 +181,8 @@ function parseSingleClauseLocally(text, context = {}) {
       triggerConfig.time = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
     }
 
-    const taskMatch = text.match(/(?:add|create)\s+(?:a\s+)?task\s+(?:called\s+|named\s+|to\s+)?["']?(.+?)["']?$/i);
-    const noteMatch = text.match(/(?:add|create|save)\s+(?:a\s+)?note\s+["']?(.+?)["']?$/i);
+    const taskMatch = text.match(/(?:add|create)\s+(?:a\s+)?task\s+(?:called\s+|named\s+|of\s+|to\s+)?["']?(.+?)["']?$/i);
+    const noteMatch = text.match(/(?:add|create|save)\s+(?:a\s+)?note\s+(?:called\s+|titled\s+|saying\s+)?["']?(.+?)["']?$/i);
 
     let actionType = 'ADD_TASK';
     let actionPayload = { title: 'Automated follow-up', priority: 'Medium' };
@@ -165,8 +224,8 @@ function parseSingleClauseLocally(text, context = {}) {
   }
 
   // Complete task
-  const completeTaskMatch = text.match(/^(?:complete|finish|done with|mark\s+(?:as\s+)?(?:done|completed?))\s+(?:the\s+)?(?:task\s+)?["']?(.+?)["']?$/i);
-  if (completeTaskMatch && !/\bhabit\b/i.test(lower)) {
+  const completeTaskMatch = text.match(/^(?:complete|finish|done with|mark\s+(?:as\s+)?(?:done|completed?))\s+(?:the\s+|my\s+)?(?:task\s+)?["']?(.+?)["']?$/i);
+  if (completeTaskMatch && !/\b(habit|habbit)\b/i.test(lower)) {
     return {
       action: 'COMPLETE_TASK',
       payload: { title: completeTaskMatch[1].trim() },
@@ -175,7 +234,7 @@ function parseSingleClauseLocally(text, context = {}) {
   }
 
   // Check in habit
-  const checkinHabitMatch = text.match(/^(?:check\s*in|complete|mark\s+(?:done|complete))\s+(?:the\s+)?habit\s+["']?(.+?)["']?$/i);
+  const checkinHabitMatch = text.match(/^(?:check\s*in|complete|mark\s+(?:done|complete))\s+(?:the\s+|my\s+)?(?:habit|habbit)\s+(?:of\s+)?["']?(.+?)["']?$/i);
   if (checkinHabitMatch) {
     return {
       action: 'CHECKIN_HABIT',
@@ -185,31 +244,37 @@ function parseSingleClauseLocally(text, context = {}) {
   }
 
   // Add task
-  const addTaskMatch = text.match(/^(?:add|create|new|remind me to)\s+(?:a\s+)?(?:(high|medium|low)\s+priority\s+)?(?:task\s+)?(?:to\s+|called\s+|named\s+)?["']?(.+?)["']?$/i);
-  if (addTaskMatch && (/\btask\b/i.test(lower) || /^remind me to\b/i.test(lower))) {
-    const title = addTaskMatch[2].replace(/^to\s+/i, '').trim();
-    const priority = addTaskMatch[1]
+  const addTaskMatch = text.match(/^(?:add|create|new|remind me to)\s+(?:a\s+)?(?:(high|medium|low)\s+priority\s+)?(?:task|to-?do)\s+(?:called\s+|named\s+|of\s+|for\s+|about\s+|to\s+)?["']?(.+?)["']?$/i)
+    || text.match(/^remind me to\s+["']?(.+?)["']?$/i);
+  if (addTaskMatch) {
+    const hasPriorityGroup = addTaskMatch.length >= 3;
+    const rawTitle = hasPriorityGroup ? addTaskMatch[2] : addTaskMatch[1];
+    const title = String(rawTitle || '').replace(/^(?:to|of)\s+/i, '').trim();
+    const priority = hasPriorityGroup && addTaskMatch[1]
       ? addTaskMatch[1].charAt(0).toUpperCase() + addTaskMatch[1].slice(1).toLowerCase()
       : 'Medium';
-    return {
-      action: 'ADD_TASK',
-      payload: { title, priority },
-      message: `Added ${priority.toLowerCase()} priority task: "${title}".`
-    };
+    if (title) {
+      return {
+        action: 'ADD_TASK',
+        payload: { title, priority },
+        message: `Added ${priority.toLowerCase()} priority task: "${title}".`
+      };
+    }
   }
 
-  // Add habit
-  const addHabitMatch = text.match(/^(?:add|create|track|new)\s+(?:a\s+)?(?:daily\s+)?habit\s+(?:called\s+|named\s+|to\s+)?["']?(.+?)["']?$/i);
+  // Add habit (handles "habit" and common typo "habbit", plus "of / for / to / called / named")
+  const addHabitMatch = text.match(/^(?:add|create|track|start|new)\s+(?:a\s+|new\s+)?(?:daily\s+)?(?:habit|habbit)\s+(?:called\s+|named\s+|of\s+|for\s+|about\s+|to\s+)?["']?(.+?)["']?$/i);
   if (addHabitMatch) {
+    const habitName = addHabitMatch[1].trim();
     return {
       action: 'ADD_HABIT',
-      payload: { name: addHabitMatch[1].trim() },
-      message: `Added habit: "${addHabitMatch[1].trim()}".`
+      payload: { name: habitName },
+      message: `Added habit: "${habitName}".`
     };
   }
 
   // Add goal
-  const addGoalMatch = text.match(/^(?:add|create|set|new)\s+(?:a\s+)?goal\s+(?:called\s+|named\s+|to\s+)?["']?(.+?)["']?$/i);
+  const addGoalMatch = text.match(/^(?:add|create|set|new)\s+(?:a\s+)?goal\s+(?:called\s+|named\s+|of\s+|for\s+|to\s+)?["']?(.+?)["']?$/i);
   if (addGoalMatch) {
     return {
       action: 'ADD_GOAL',
@@ -219,7 +284,7 @@ function parseSingleClauseLocally(text, context = {}) {
   }
 
   // Add note
-  const addNoteMatch = text.match(/^(?:add|create|take|write|save)\s+(?:a\s+)?note\s+(?:called\s+|titled\s+)?["']?(.+?)["']?$/i);
+  const addNoteMatch = text.match(/^(?:add|create|take|write|save)\s+(?:a\s+)?note\s+(?:called\s+|titled\s+|about\s+)?["']?(.+?)["']?$/i);
   if (addNoteMatch) {
     const raw = addNoteMatch[1].trim();
     const [titlePart, ...rest] = raw.split(/:\s*|\s+-\s+/);
@@ -245,8 +310,8 @@ function parseSingleClauseLocally(text, context = {}) {
     };
   }
 
-  // Navigation
-  const navMatch = lower.match(/^(?:go\s+to|open|show|navigate\s+to|switch\s+to)\s+(?:the\s+)?(\w+)/i);
+  // Navigation (supports "navigate to tasks", "go to my tasks", "take me to habits", "open expenses page")
+  const navMatch = lower.match(/^(?:go\s+to|open|show(?:\s+me)?|navigate\s+to|switch\s+to|take\s+me\s+to|view)\s+(?:the\s+|my\s+)?([a-z-]+)(?:\s+(?:page|tab|section|module))?$/i);
   if (navMatch) {
     const tab = normalizeTab(navMatch[1]);
     if (tab) {
@@ -274,7 +339,7 @@ function parseSingleClauseLocally(text, context = {}) {
   return {
     action: 'CHAT',
     payload: {},
-    message: `I heard "${text}". You can ask me to add or complete tasks, check in habits, log expenses, save notes, start a Pomodoro timer, or create automations!`
+    message: `I heard "${text}". You can ask me to navigate to any tab, add or complete tasks, add or check in habits, log expenses, save notes, start a Pomodoro timer, or create automations!`
   };
 }
 
@@ -312,13 +377,13 @@ async function buildWorkspaceContext(userId) {
 
 async function executeSingleAction(action, payload = {}, userId) {
   if (action === 'ADD_HABIT') {
-    const habitName = String(payload.name || 'New Habit').trim();
+    const habitName = String(payload.name || payload.title || 'New Habit').trim();
     await Habit.create({ user: userId, name: habitName });
     return { action, payload: { name: habitName } };
   }
 
   if (action === 'CHECKIN_HABIT') {
-    const query = String(payload.name || '').trim().toLowerCase();
+    const query = String(payload.name || payload.title || '').trim().toLowerCase();
     const habits = await Habit.find({ user: userId });
     const match = habits.find(h => h.name.toLowerCase().includes(query)) || habits[0];
     if (match) {
@@ -335,7 +400,7 @@ async function executeSingleAction(action, payload = {}, userId) {
   }
 
   if (action === 'ADD_TASK') {
-    const taskTitle = String(payload.title || 'New Task').trim().slice(0, 100);
+    const taskTitle = String(payload.title || payload.name || 'New Task').trim().slice(0, 100);
     const priority = ['Low', 'Medium', 'High'].includes(payload.priority) ? payload.priority : 'Medium';
     await Task.create({
       user: userId,
@@ -347,7 +412,7 @@ async function executeSingleAction(action, payload = {}, userId) {
   }
 
   if (action === 'COMPLETE_TASK') {
-    const query = String(payload.title || '').trim().toLowerCase();
+    const query = String(payload.title || payload.name || '').trim().toLowerCase();
     const tasks = await Task.find({ user: userId, status: { $ne: 'Completed' } });
     const match = tasks.find(t => t.title.toLowerCase().includes(query)) || (query === '' ? tasks[0] : null);
     if (match) {
@@ -359,7 +424,7 @@ async function executeSingleAction(action, payload = {}, userId) {
   }
 
   if (action === 'ADD_GOAL') {
-    const goalTitle = String(payload.title || 'New Goal').trim().slice(0, 100);
+    const goalTitle = String(payload.title || payload.name || 'New Goal').trim().slice(0, 100);
     await Goal.create({
       user: userId,
       title: goalTitle,
@@ -369,7 +434,7 @@ async function executeSingleAction(action, payload = {}, userId) {
   }
 
   if (action === 'UPDATE_GOAL') {
-    const query = String(payload.title || '').trim().toLowerCase();
+    const query = String(payload.title || payload.name || '').trim().toLowerCase();
     const progress = Math.max(0, Math.min(100, Number(payload.progress) || 0));
     const goals = await Goal.find({ user: userId, completed: false });
     const match = goals.find(g => g.title.toLowerCase().includes(query));
@@ -453,6 +518,8 @@ Current workspace state for this user:
 - Notes count: ${context.notesCount}
 - Automations (${context.automations.length}): ${context.automations.map(a => `${a.name} [${a.triggerType}->${a.actionType}, ${a.enabled ? 'ON' : 'OFF'}]`).join('; ') || 'None'}
 
+CRITICAL RULE: Always emit the actual action object(s) in "actions" whenever the user asks to navigate, create, complete, log, start, or automate something. Never reply with CHAT alone when an action is requested.
+
 Respond with a STRICT JSON object:
 {
   "actions": [
@@ -498,9 +565,8 @@ Payload schemas:
             response_format: { type: 'json_object' }
           });
 
-          let responseText = response.choices[0].message.content || '{}';
-          responseText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-          responseJSON = JSON.parse(responseText);
+          const responseText = response.choices[0].message.content || '{}';
+          responseJSON = extractJsonObject(responseText);
           break;
         } catch (aiError) {
           console.error(`Groq AI Error (${modelName}):`, aiError.message);
@@ -508,18 +574,26 @@ Payload schemas:
       }
     }
 
-    // Fallback to deterministic local NLU parser if Groq is unconfigured or errored
     if (!responseJSON) {
       responseJSON = parseCommandLocally(trimmedCommand, context);
     }
 
-    // Normalize single-action or multi-action output
     const rawActions = Array.isArray(responseJSON.actions) && responseJSON.actions.length > 0
       ? responseJSON.actions
       : [{ action: responseJSON.action || 'CHAT', payload: responseJSON.payload || {} }];
 
+    const normalizedActions = rawActions.map(normalizeAiActionItem);
+
+    // If Groq returned CHAT for something local NLU clearly recognizes as an action, rescue it
+    if (normalizedActions.length === 1 && normalizedActions[0].action === 'CHAT') {
+      const localCheck = parseCommandLocally(trimmedCommand, context);
+      if (localCheck.action && localCheck.action !== 'CHAT') {
+        normalizedActions[0] = normalizeAiActionItem({ action: localCheck.action, payload: localCheck.payload });
+      }
+    }
+
     const executedActions = [];
-    for (const item of rawActions) {
+    for (const item of normalizedActions) {
       const result = await executeSingleAction(item.action, item.payload || {}, userId);
       executedActions.push(result);
     }
@@ -543,5 +617,7 @@ Payload schemas:
 
 exports._helpers = {
   parseCommandLocally,
-  normalizeTab
+  normalizeTab,
+  extractJsonObject,
+  normalizeAiActionItem
 };

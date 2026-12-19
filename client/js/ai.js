@@ -19,6 +19,7 @@ export function initAI() {
   const siriText = document.getElementById('siri-text');
 
   const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const isAndroid = /Android/i.test(navigator.userAgent || '');
 
   let isListening = false;
   let manualVoice = false;
@@ -28,6 +29,7 @@ export function initAI() {
   let recognition = null;
   let manualVoiceTimeout = null;
   let speechTimeout = null;
+  let speechSafetyTimeout = null;
   let currentUtterance = null;
   let restartTimeout = null;
   let typewriterInterval = null;
@@ -261,7 +263,7 @@ export function initAI() {
     }
 
     recognition = new SpeechRecognitionCtor();
-    recognition.continuous = false;
+    recognition.continuous = !isAndroid; // Continuous on desktop avoids dropping commands right after "Hey Sage"
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     recognition.lang = 'en-US';
@@ -311,8 +313,8 @@ export function initAI() {
             activateListeningMode();
           }
         } else if (command.length > 0) {
-          // Auto-submit after 1.6s of silence for browsers where isFinal lags
-          speechTimeout = setTimeout(() => submitVoiceCommand(command), 1600);
+          // Auto-submit after 1.3s of silence for browsers where isFinal lags
+          speechTimeout = setTimeout(() => submitVoiceCommand(command), 1300);
         }
       }
     };
@@ -457,7 +459,9 @@ export function initAI() {
           ? actions
           : [{ action, payload }];
 
-        actionList.forEach(item => executeAction(item.action, item.payload || {}));
+        for (const item of actionList) {
+          await executeAction(item.action, item.payload || {});
+        }
       } else {
         appendChatMessage('assistant', 'Sorry, I encountered an error.');
         hideOverlay();
@@ -475,9 +479,9 @@ export function initAI() {
     }
   }
 
-  function executeAction(action, payload) {
+  async function executeAction(action, payload) {
     if (action === 'NAVIGATE' && payload.tab) {
-      window.navigateToModule?.(payload.tab);
+      await window.navigateToModule?.(payload.tab);
     } else if (action === 'SET_THEME' && payload.theme) {
       const current = document.documentElement.getAttribute('data-theme');
       if (current !== payload.theme) {
@@ -485,56 +489,42 @@ export function initAI() {
       }
       showToast(`Switched to ${payload.theme} mode`);
     } else if (action === 'ADD_HABIT' || action === 'CHECKIN_HABIT') {
-      window.navigateToModule?.('habits');
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('ai_refresh_habits'));
-        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
-      }, 300);
+      await window.navigateToModule?.('habits');
+      window.dispatchEvent(new CustomEvent('ai_refresh_habits'));
+      window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
       showToast(action === 'CHECKIN_HABIT' ? 'Habit checked in!' : 'Habit added!', 'success');
     } else if (action === 'ADD_TASK' || action === 'COMPLETE_TASK') {
-      window.navigateToModule?.('tasks');
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('ai_refresh_tasks'));
-        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
-      }, 300);
+      await window.navigateToModule?.('tasks');
+      window.dispatchEvent(new CustomEvent('ai_refresh_tasks'));
+      window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
       showToast(action === 'COMPLETE_TASK' ? 'Task completed!' : 'Task added!', 'success');
     } else if (action === 'ADD_GOAL' || action === 'UPDATE_GOAL') {
-      window.navigateToModule?.('goals');
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('ai_refresh_goals'));
-        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
-      }, 300);
+      await window.navigateToModule?.('goals');
+      window.dispatchEvent(new CustomEvent('ai_refresh_goals'));
+      window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
       showToast(action === 'UPDATE_GOAL' ? 'Goal updated!' : 'Goal added!', 'success');
     } else if (action === 'ADD_EXPENSE') {
-      window.navigateToModule?.('expenses');
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('ai_refresh_expenses'));
-        window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
-      }, 300);
+      await window.navigateToModule?.('expenses');
+      window.dispatchEvent(new CustomEvent('ai_refresh_expenses'));
+      window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
       showToast('Transaction logged!', 'success');
     } else if (action === 'ADD_NOTE') {
-      window.navigateToModule?.('notes');
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('ai_refresh_notes'));
-      }, 300);
+      await window.navigateToModule?.('notes');
+      window.dispatchEvent(new CustomEvent('ai_refresh_notes'));
       showToast('Note saved!', 'success');
     } else if (action === 'CREATE_AUTOMATION' || action === 'LIST_AUTOMATIONS') {
-      window.navigateToModule?.('fitness');
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('ai_refresh_automations'));
-      }, 300);
+      await window.navigateToModule?.('fitness');
+      window.dispatchEvent(new CustomEvent('ai_refresh_automations'));
       if (action === 'CREATE_AUTOMATION') showToast('Automation created!', 'success');
     } else if (action === 'START_POMODORO') {
-      window.navigateToModule?.('pomodoro');
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: payload.minutes || null } }));
-      }, 150);
+      await window.navigateToModule?.('pomodoro');
+      window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: payload.minutes || null } }));
     } else if (action === 'PAUSE_POMODORO') {
       window.dispatchEvent(new CustomEvent('ai_pause_pomodoro'));
     } else if (action === 'RESET_POMODORO') {
       window.dispatchEvent(new CustomEvent('ai_reset_pomodoro'));
     } else if (action === 'EDIT_FITNESS') {
-      window.navigateToModule?.('fitness');
+      await window.navigateToModule?.('fitness');
 
       const loadingId = 'loading-' + Date.now();
       appendChatMessage('assistant', '<i class="fa-solid fa-spinner fa-spin"></i> Consulting Sage...', loadingId, true);
@@ -592,12 +582,11 @@ export function initAI() {
     currentUtterance = new SpeechSynthesisUtterance(cleanText);
     currentUtterance.lang = 'en-US';
 
-    currentUtterance.onstart = () => {
-      isSpeaking = true;
-      if (botIcon) botIcon.classList.add('ai-speaking');
-    };
-
+    let finished = false;
     const finishSpeaking = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(speechSafetyTimeout);
       isSpeaking = false;
       if (botIcon) botIcon.classList.remove('ai-speaking');
       hideOverlay();
@@ -608,8 +597,15 @@ export function initAI() {
       scheduleRecognitionRestart(450);
     };
 
+    currentUtterance.onstart = () => {
+      isSpeaking = true;
+      if (botIcon) botIcon.classList.add('ai-speaking');
+    };
     currentUtterance.onend = finishSpeaking;
     currentUtterance.onerror = finishSpeaking;
+
+    clearTimeout(speechSafetyTimeout);
+    speechSafetyTimeout = setTimeout(finishSpeaking, 8000);
 
     const voices = window.speechSynthesis.getVoices();
     if (voices.length > 0) {

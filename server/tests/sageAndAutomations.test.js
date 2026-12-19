@@ -93,6 +93,36 @@ test('aiController local NLU handles single, compound, summary, and automation c
   assert.equal(brief.action, 'CHAT');
   assert.match(brief.message, /3 pending tasks/);
   assert.match(brief.message, /4,500/);
+
+  // Natural navigation variations & prefixes
+  for (const navCmd of ['navigate to tasks', 'Sage navigate to tasks', 'go to my tasks', 'take me to tasks', 'open the tasks tab']) {
+    const navRes = aiHelpers.parseCommandLocally(navCmd, ctx);
+    assert.equal(navRes.action, 'NAVIGATE', `Failed NAVIGATE for: ${navCmd}`);
+    assert.equal(navRes.payload.tab, 'tasks');
+  }
+
+  // Habit variations including typos & prepositions
+  const habitTypo = aiHelpers.parseCommandLocally('add a habbit of going gym', ctx);
+  assert.equal(habitTypo.action, 'ADD_HABIT');
+  assert.equal(habitTypo.payload.name, 'going gym');
+
+  const habitPrep = aiHelpers.parseCommandLocally('add a habit of going to the gym', ctx);
+  assert.equal(habitPrep.action, 'ADD_HABIT');
+  assert.equal(habitPrep.payload.name, 'going to the gym');
+
+  // Automation trigger word order: "complete a task" -> task_completed
+  const autoTaskDone = aiHelpers.parseCommandLocally('create an automation when I complete a task add a note Celebrate', ctx);
+  assert.equal(autoTaskDone.action, 'CREATE_AUTOMATION');
+  assert.equal(autoTaskDone.payload.triggerType, 'task_completed');
+  assert.equal(autoTaskDone.payload.actionType, 'ADD_NOTE');
+  assert.equal(autoTaskDone.payload.actionPayload.title, 'Celebrate');
+
+  // JSON normalization (<think> stripping and flat payload keys)
+  const parsedThink = aiHelpers.extractJsonObject('<think>reasoning</think>\n```json\n{"action":"NAVIGATE","tab":"tasks","message":"Opening"}\n```');
+  assert.equal(parsedThink.action, 'NAVIGATE');
+  const norm = aiHelpers.normalizeAiActionItem(parsedThink);
+  assert.equal(norm.action, 'NAVIGATE');
+  assert.equal(norm.payload.tab, 'tasks');
 });
 
 test('automationController matchesTrigger enforces schedule, daily deduplication, minAmount, and keywords', () => {
