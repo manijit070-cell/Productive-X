@@ -498,7 +498,7 @@ async function executeSingleAction(action, payload = {}, userId) {
 
 exports.processCommand = async (req, res) => {
   try {
-    const { command, history = [], audioBase64, audioMimeType } = req.body;
+    const { command, history = [], audioBase64, audioMimeType, wantVoice = false, voice = '' } = req.body;
     const userId = req.user._id;
 
     const hasAudio = typeof audioBase64 === 'string' && audioBase64.trim().length > 0;
@@ -596,20 +596,25 @@ Payload schemas:
       }
 
       for (const modelName of GEMINI_MODELS) {
+        const ac = new AbortController();
+        const timeoutId = setTimeout(() => ac.abort(), 8500);
         try {
           const response = await ai.models.generateContent({
             model: modelName,
             contents,
             config: {
               systemInstruction: systemPrompt,
-              responseMimeType: 'application/json'
+              responseMimeType: 'application/json',
+              abortSignal: ac.signal
             }
           });
+          clearTimeout(timeoutId);
 
           const responseText = response.text || '{}';
           responseJSON = extractJsonObject(responseText);
           break;
         } catch (aiError) {
+          clearTimeout(timeoutId);
           console.error(`Gemini AI Error (${modelName}):`, aiError.message);
         }
       }
@@ -653,19 +658,33 @@ Payload schemas:
       }
     }
 
+    const replyMessage = responseJSON.message || 'Done!';
+    const detectedLanguage = String(responseJSON.language || '').trim().toLowerCase().split('-')[0]
+      || inferLanguageFromText(replyMessage || trimmedCommand);
+
+    // Synthesize voice MP3 in parallel with action execution to avoid an extra client round-trip
+    const ttsPromise = (wantVoice && replyMessage)
+      ? Promise.race([
+          synthesizeSpeechBuffer(replyMessage, { language: detectedLanguage, voice }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Inline TTS timeout')), 4500))
+        ]).catch((ttsErr) => {
+          console.error('Inline TTS fallback:', ttsErr.message);
+          return null;
+        })
+      : Promise.resolve(null);
+
     const executedActions = [];
     for (const item of normalizedActions) {
       const result = await executeSingleAction(item.action, item.payload || {}, userId);
       executedActions.push(result);
     }
 
+    const ttsResult = await ttsPromise;
     const primary = executedActions[0] || { action: 'CHAT', payload: {} };
     const endSession = Boolean(
       responseJSON.endSession ||
       (primary.action === 'CHAT' && isFarewellMessage(trimmedCommand))
     );
-    const detectedLanguage = String(responseJSON.language || '').trim().toLowerCase().split('-')[0]
-      || inferLanguageFromText(responseJSON.message || trimmedCommand);
 
     res.status(200).json({
       success: true,
@@ -675,8 +694,10 @@ Payload schemas:
         actions: executedActions,
         transcript: trimmedCommand,
         language: detectedLanguage || 'en',
-        message: responseJSON.message || 'Done!',
-        endSession
+        message: replyMessage,
+        endSession,
+        ttsAudioBase64: ttsResult ? ttsResult.buffer.toString('base64') : null,
+        ttsMimeType: ttsResult ? ttsResult.contentType : null
       }
     });
   } catch (error) {
