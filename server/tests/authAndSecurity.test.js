@@ -261,7 +261,9 @@ test('authController enforces account availability for login vs register OTP and
   }
 });
 
-test('server.js imports cleanly without GROQ_API_KEY or MONGO_URI', () => {
+test('server.js imports cleanly without GEMINI_API_KEY or MONGO_URI', () => {
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GOOGLE_API_KEY;
   delete process.env.GROQ_API_KEY;
   delete process.env.MONGO_URI;
   const app = require('../server');
@@ -270,6 +272,8 @@ test('server.js imports cleanly without GROQ_API_KEY or MONGO_URI', () => {
 
 test('server handles static root, malformed JSON, and Express 5 NoSQL sanitization without crashing', async () => {
   const http = require('node:http');
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GOOGLE_API_KEY;
   delete process.env.GROQ_API_KEY;
   delete process.env.MONGO_URI;
   const app = require('../server');

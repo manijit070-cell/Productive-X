@@ -1,13 +1,5 @@
 const Fitness = require('../models/Fitness');
-const { Groq } = require('groq-sdk');
-
-// Helper to initialize Groq (checks if key exists)
-const getGroqClient = () => {
-  if (process.env.GROQ_API_KEY) {
-    return new Groq({ apiKey: process.env.GROQ_API_KEY });
-  }
-  return null;
-};
+const { GEMINI_MODELS, getGeminiClient, parseGeminiJson } = require('../utils/gemini');
 
 // @desc    Get fitness profile and plan
 // @route   GET /api/fitness
@@ -55,7 +47,7 @@ const generatePlan = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please complete your profile first' });
     }
 
-    const ai = getGroqClient();
+    const ai = getGeminiClient();
     
     let aiResponseJSON;
     
@@ -94,16 +86,13 @@ const generatePlan = async (req, res) => {
           ]
         }`;
 
-        const response = await ai.chat.completions.create({
-          messages: [{ role: 'user', content: prompt }],
-          model: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
-          response_format: { type: 'json_object' }
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODELS[0],
+          contents: prompt,
+          config: { responseMimeType: 'application/json' }
         });
 
-        let responseText = response.choices[0].message.content;
-        // Strip markdown code blocks if present
-        responseText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-        aiResponseJSON = JSON.parse(responseText);
+        aiResponseJSON = parseGeminiJson(response.text);
       } catch (geminiError) {
         console.error('Gemini API Error, falling back to mock:', geminiError.message);
         aiResponseJSON = null; // trigger fallback below
@@ -218,7 +207,7 @@ const editPlan = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please provide a message for Sage.' });
     }
 
-    const ai = getGroqClient();
+    const ai = getGeminiClient();
     const currentPlan = JSON.stringify(fitnessData.plan);
     const profile = JSON.stringify(fitnessData.profile);
 
@@ -237,11 +226,7 @@ const editPlan = async (req, res) => {
         }
       };
     } else {
-      // Format chat history for Groq
-      const groqMessages = [
-        {
-          role: 'system',
-          content: `You are an elite, highly interactive AI Personal Trainer. Your client's profile is: ${profile}.
+      const systemInstruction = `You are an elite, highly interactive AI Personal Trainer. Your client's profile is: ${profile}.
           Their current active plan is: ${currentPlan}.
           
           You are having a conversation with them. 
@@ -259,30 +244,26 @@ const editPlan = async (req, res) => {
           }
           
           If you did NOT update the plan, set "planUpdated" to false, and "newPlan" to null.
-          If you DID update the plan, set "planUpdated" to true, and provide the ENTIRE 7-day plan in "newPlan", including the nutrition.`
-        }
-      ];
+          If you DID update the plan, set "planUpdated" to true, and provide the ENTIRE 7-day plan in "newPlan", including the nutrition.`;
 
-      // Add previous conversation
-      fitnessData.chatHistory.slice(0, -1).forEach(msg => {
-        groqMessages.push({ role: msg.role, content: msg.content });
-      });
-
-      // Add current user prompt
-      groqMessages.push({ role: 'user', content: userPrompt.trim() });
+      const contents = fitnessData.chatHistory.map((msg) => ({
+        role: msg.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: msg.content }]
+      }));
 
       try {
-        const response = await ai.chat.completions.create({
-          messages: groqMessages,
-          model: process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
-          response_format: { type: 'json_object' }
+        const response = await ai.models.generateContent({
+          model: GEMINI_MODELS[0],
+          contents,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json'
+          }
         });
 
-        let responseText = response.choices[0].message.content;
-        responseText = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-        responseJSON = JSON.parse(responseText);
+        responseJSON = parseGeminiJson(response.text);
       } catch (aiError) {
-        console.error('Groq API Error during edit, falling back to mock:', aiError.message);
+        console.error('Gemini API Error during edit, falling back to mock:', aiError.message);
         responseJSON = {
           message: "I am currently running in offline mock mode, but I have simulated an update to your plan! (Days reversed).",
           planUpdated: true,
@@ -310,7 +291,7 @@ const editPlan = async (req, res) => {
     res.status(200).json({ success: true, data: fitnessData });
   } catch (error) {
     console.error('AI Edit Error:', error);
-    res.status(500).json({ success: false, message: 'Failed to chat with Sage. Please ensure your Groq key is working.' });
+    res.status(500).json({ success: false, message: 'Failed to chat with Sage. Please ensure your Gemini API key is working.' });
   }
 };
 

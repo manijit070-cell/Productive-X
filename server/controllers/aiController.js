@@ -1,23 +1,10 @@
-const Groq = require('groq-sdk');
+const { GEMINI_MODELS, getGeminiClient } = require('../utils/gemini');
 const Habit = require('../models/Habit');
 const Task = require('../models/Task');
 const Goal = require('../models/Goal');
 const Expense = require('../models/Expense');
 const Note = require('../models/Note');
 const Automation = require('../models/Automation');
-
-const DEFAULT_GROQ_MODELS = [
-  process.env.GROQ_MODEL || 'qwen/qwen3.8-27b',
-  'openai/gpt-oss-20b',
-  'openai/gpt-oss-120b'
-];
-
-const getGroqClient = () => {
-  if (process.env.GROQ_API_KEY) {
-    return new Groq({ apiKey: process.env.GROQ_API_KEY });
-  }
-  return null;
-};
 
 const VALID_TABS = new Set(['dashboard', 'tasks', 'expenses', 'goals', 'habits', 'notes', 'pomodoro', 'fitness', 'settings']);
 
@@ -84,7 +71,7 @@ function normalizeAiActionItem(item) {
 }
 
 /**
- * Deterministic local NLU parser used when Groq API is unavailable or unconfigured,
+ * Deterministic local NLU parser used when Gemini API is unavailable or unconfigured,
  * and useful for reliable offline/compound command parsing.
  */
 function parseCommandLocally(commandText, context = {}) {
@@ -504,7 +491,7 @@ exports.processCommand = async (req, res) => {
 
     const trimmedCommand = command.trim();
     const context = await buildWorkspaceContext(userId);
-    const ai = getGroqClient();
+    const ai = getGeminiClient();
 
     let responseJSON = null;
 
@@ -547,29 +534,35 @@ Payload schemas:
 - EDIT_FITNESS: { "prompt": string }
 - CHAT / LIST_AUTOMATIONS / PAUSE_POMODORO / RESET_POMODORO: {}`;
 
-      const messages = [{ role: 'system', content: systemPrompt }];
+      const contents = [];
       if (Array.isArray(history)) {
         history.slice(-6).forEach(msg => {
           if (msg && (msg.role === 'user' || msg.role === 'assistant') && typeof msg.content === 'string') {
-            messages.push({ role: msg.role, content: msg.content.slice(0, 500) });
+            contents.push({
+              role: msg.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: msg.content.slice(0, 500) }]
+            });
           }
         });
       }
-      messages.push({ role: 'user', content: trimmedCommand });
+      contents.push({ role: 'user', parts: [{ text: trimmedCommand }] });
 
-      for (const modelName of DEFAULT_GROQ_MODELS) {
+      for (const modelName of GEMINI_MODELS) {
         try {
-          const response = await ai.chat.completions.create({
-            messages,
+          const response = await ai.models.generateContent({
             model: modelName,
-            response_format: { type: 'json_object' }
+            contents,
+            config: {
+              systemInstruction: systemPrompt,
+              responseMimeType: 'application/json'
+            }
           });
 
-          const responseText = response.choices[0].message.content || '{}';
+          const responseText = response.text || '{}';
           responseJSON = extractJsonObject(responseText);
           break;
         } catch (aiError) {
-          console.error(`Groq AI Error (${modelName}):`, aiError.message);
+          console.error(`Gemini AI Error (${modelName}):`, aiError.message);
         }
       }
     }
@@ -584,7 +577,7 @@ Payload schemas:
 
     const normalizedActions = rawActions.map(normalizeAiActionItem);
 
-    // If Groq returned CHAT for something local NLU clearly recognizes as an action, rescue it
+    // If Gemini returned CHAT for something local NLU clearly recognizes as an action, rescue it
     if (normalizedActions.length === 1 && normalizedActions[0].action === 'CHAT') {
       const localCheck = parseCommandLocally(trimmedCommand, context);
       if (localCheck.action && localCheck.action !== 'CHAT') {
