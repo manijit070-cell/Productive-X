@@ -17,6 +17,7 @@ export function initAI() {
   const clearChatBtn = document.getElementById('btn-clear-chat');
   const siriOverlay = document.getElementById('siri-overlay');
   const siriText = document.getElementById('siri-text');
+  const siriStateLabel = document.getElementById('siri-state-label');
 
   const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
   const isAndroid = /Android/i.test(navigator.userAgent || '');
@@ -95,9 +96,15 @@ export function initAI() {
     } catch (_) {}
   }
 
-  function showOverlay(text, state = 'listening') {
+  function showOverlay(text, state = 'listening', hasSpeech = false) {
     if (!siriOverlay) return;
-    siriOverlay.className = `active ${state}`;
+    siriOverlay.className = `active ${state}${hasSpeech ? ' has-speech' : ''}`;
+
+    if (siriStateLabel) {
+      if (state === 'processing') siriStateLabel.textContent = 'Thinking';
+      else if (state === 'speaking') siriStateLabel.textContent = 'Sage Speaking';
+      else siriStateLabel.textContent = hasSpeech ? 'Hearing You' : 'Listening';
+    }
 
     if (text && siriText) {
       clearInterval(typewriterInterval);
@@ -113,7 +120,7 @@ export function initAI() {
           } else {
             clearInterval(typewriterInterval);
           }
-        }, 220);
+        }, 200);
       } else {
         siriText.textContent = text;
       }
@@ -302,7 +309,7 @@ export function initAI() {
 
       if (manualVoice || wakeWordTriggered) {
         const command = wakeResult.matched ? wakeResult.command : transcript;
-        showOverlay(command || 'Listening...', 'listening');
+        showOverlay(command || 'Listening... speak your command', 'listening', command.length > 0);
 
         clearTimeout(speechTimeout);
         if (isFinal) {

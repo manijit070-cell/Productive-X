@@ -20,8 +20,8 @@
   <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
   <script src="https://unpkg.com/masonry-layout@4/dist/masonry.pkgd.min.js"></script>
 
-  <link rel="stylesheet" href="css/style.css?v=4">
-  <link rel="stylesheet" href="css/components.css?v=4">
+  <link rel="stylesheet" href="css/style.css?v=5">
+  <link rel="stylesheet" href="css/components.css?v=5">
   <style>
     /* Sidebar */
     .sidebar {
@@ -786,15 +786,57 @@
       </main>
     </div>
   </div>
-  <!-- Siri-style Voice Overlay -->
-  <div id="siri-overlay">
-    <div id="siri-text">Listening...</div>
-    <div class="aura-container">
-      <div class="aura-bar"></div>
-      <div class="aura-bar"></div>
-      <div class="aura-bar"></div>
-      <div class="aura-bar"></div>
-      <div class="aura-bar"></div>
+  <!-- Sage Kinetic Voice Overlay -->
+  <div id="siri-overlay" aria-live="polite">
+    <div class="sage-ambient-glow"></div>
+    <div class="sage-dock">
+      <div class="sage-stage">
+        <!-- Listening: sonar radar ripples -->
+        <div class="sage-radar-ring r1"></div>
+        <div class="sage-radar-ring r2"></div>
+        <div class="sage-radar-ring r3"></div>
+
+        <!-- Thinking: counter-rotating orbital rings + neural satellites -->
+        <div class="sage-orbit-ring o1"></div>
+        <div class="sage-orbit-ring o2"></div>
+        <div class="sage-satellites">
+          <span class="sage-sat s1"></span>
+          <span class="sage-sat s2"></span>
+          <span class="sage-sat s3"></span>
+        </div>
+
+        <!-- Core emblem -->
+        <div class="sage-core">
+          <i class="fa-solid fa-microphone sage-core-icon icon-listen"></i>
+          <i class="fa-solid fa-wand-magic-sparkles sage-core-icon icon-think"></i>
+          <i class="fa-solid fa-volume-high sage-core-icon icon-speak"></i>
+        </div>
+
+        <!-- Speaking / Acoustic symmetric harmonic bars -->
+        <div class="aura-container">
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+          <div class="aura-bar"></div>
+        </div>
+      </div>
+
+      <div class="sage-caption-wrap">
+        <div class="sage-state-row">
+          <span class="sage-state-badge" id="siri-state-badge">
+            <span class="badge-dot"></span>
+            <span id="siri-state-label">Listening</span>
+          </span>
+        </div>
+        <div id="siri-text">Listening... speak your command</div>
+      </div>
     </div>
   </div>
 

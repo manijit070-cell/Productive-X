@@ -241,110 +241,444 @@
   100% { transform: scale(1); }
 }
 
-/* Siri-style Voice Overlay */
+/* ==========================================================================
+   Sage Kinetic Voice Dock (Distinct Listening / Thinking / Speaking states)
+   ========================================================================== */
 #siri-overlay {
   position: fixed;
   bottom: 0;
   left: 0;
   width: 100%;
-  height: 250px;
-  background: linear-gradient(to top, rgba(0,0,0,0.9), transparent);
+  padding: 0 1rem 28px;
   z-index: 9999;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: center;
-  padding-bottom: 50px;
+  justify-content: center;
+  align-items: flex-end;
   pointer-events: none;
   opacity: 0;
-  transform: translateY(100%);
-  transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  transform: translateY(32px) scale(0.95);
+  transition: opacity 0.35s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #siri-overlay.active {
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
+}
+
+.sage-ambient-glow {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(680px, 96vw);
+  height: 170px;
+  border-radius: 50%;
+  filter: blur(42px);
+  opacity: 0.55;
+  transition: background 0.5s ease, opacity 0.4s ease;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.45) 0%, rgba(6, 182, 212, 0.2) 55%, transparent 75%);
+}
+
+#siri-overlay.processing .sage-ambient-glow {
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.55) 0%, rgba(245, 158, 11, 0.25) 55%, transparent 75%);
+  opacity: 0.7;
+}
+
+#siri-overlay.speaking .sage-ambient-glow {
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.5) 0%, rgba(236, 72, 153, 0.3) 55%, transparent 75%);
+  opacity: 0.65;
+}
+
+.sage-dock {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1.15rem;
+  width: min(560px, 92vw);
+  padding: 0.9rem 1.35rem;
+  border-radius: 24px;
+  background: rgba(10, 15, 30, 0.86);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  box-shadow:
+    0 22px 50px -12px rgba(0, 0, 0, 0.75),
+    0 0 28px rgba(16, 185, 129, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: border-color 0.4s ease, box-shadow 0.4s ease;
+  overflow: hidden;
+}
+
+:root[data-theme="light"] .sage-dock {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 20px 45px -12px rgba(15, 23, 42, 0.2),
+    0 0 24px rgba(16, 185, 129, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+#siri-overlay.processing .sage-dock {
+  border-color: rgba(167, 139, 250, 0.5);
+  box-shadow:
+    0 22px 50px -12px rgba(0, 0, 0, 0.75),
+    0 0 32px rgba(139, 92, 246, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+#siri-overlay.processing .sage-dock::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(167, 139, 250, 0.16) 50%, transparent 75%);
+  animation: sage-think-sweep 1.5s infinite linear;
+}
+
+@keyframes sage-think-sweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+#siri-overlay.speaking .sage-dock {
+  border-color: rgba(96, 165, 250, 0.5);
+  box-shadow:
+    0 22px 50px -12px rgba(0, 0, 0, 0.75),
+    0 0 34px rgba(99, 102, 241, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+/* Stage container for the orb / orbital / equalizer */
+.sage-stage {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#siri-overlay.speaking .sage-stage {
+  width: 108px;
+}
+
+/* Core Orb */
+.sage-core {
+  position: relative;
+  z-index: 3;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 1rem;
+  background: linear-gradient(135deg, #10b981, #06b6d4);
+  box-shadow: 0 0 22px rgba(16, 185, 129, 0.65);
+  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sage-core-icon {
+  position: absolute;
+  opacity: 0;
+  transform: scale(0.5) rotate(-15deg);
+  transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+#siri-overlay.listening .sage-core {
+  background: linear-gradient(135deg, #10b981, #06b6d4);
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.7);
+  animation: sage-listen-breathe 1.8s ease-in-out infinite;
+}
+#siri-overlay.listening.has-speech .sage-core {
+  animation: sage-listen-burst 0.55s ease-in-out infinite alternate;
+}
+#siri-overlay.listening .icon-listen { opacity: 1; transform: scale(1) rotate(0deg); }
+
+#siri-overlay.processing .sage-core {
+  width: 34px;
+  height: 34px;
+  background: linear-gradient(135deg, #8b5cf6, #ec4899, #f59e0b);
+  box-shadow: 0 0 26px rgba(139, 92, 246, 0.85);
+  animation: sage-think-pulse 1.1s ease-in-out infinite alternate;
+}
+#siri-overlay.processing .icon-think {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+  animation: sage-sparkle-twist 2.2s ease-in-out infinite;
+}
+
+#siri-overlay.speaking .sage-core {
+  opacity: 0;
+  transform: scale(0.3);
+}
+
+@keyframes sage-listen-breathe {
+  0%, 100% { transform: scale(0.95); box-shadow: 0 0 18px rgba(16, 185, 129, 0.55); }
+  50% { transform: scale(1.08); box-shadow: 0 0 30px rgba(6, 182, 212, 0.85); }
+}
+
+@keyframes sage-listen-burst {
+  0% { transform: scale(1); box-shadow: 0 0 24px rgba(16, 185, 129, 0.75); }
+  100% { transform: scale(1.16); box-shadow: 0 0 36px rgba(6, 182, 212, 0.95); }
+}
+
+@keyframes sage-think-pulse {
+  0% { transform: scale(0.92); filter: hue-rotate(0deg); }
+  100% { transform: scale(1.1); filter: hue-rotate(24deg); }
+}
+
+@keyframes sage-sparkle-twist {
+  0%, 100% { transform: scale(1) rotate(-8deg); }
+  50% { transform: scale(1.15) rotate(12deg); }
+}
+
+/* LISTENING: Sonar Radar Rings */
+.sage-radar-ring {
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 2px solid rgba(16, 185, 129, 0.65);
+  opacity: 0;
+  pointer-events: none;
+}
+
+#siri-overlay.listening .sage-radar-ring {
+  animation: sage-radar-expand 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+#siri-overlay.listening.has-speech .sage-radar-ring {
+  border-color: rgba(6, 182, 212, 0.85);
+  animation-duration: 1.25s;
+}
+#siri-overlay.listening .sage-radar-ring.r2 { animation-delay: 0.7s; }
+#siri-overlay.listening .sage-radar-ring.r3 { animation-delay: 1.4s; }
+
+@keyframes sage-radar-expand {
+  0% { transform: scale(0.9); opacity: 0.85; }
+  100% { transform: scale(1.95); opacity: 0; }
+}
+
+/* THINKING: Counter-rotating Neural Orbitals + Satellites */
+.sage-orbit-ring,
+.sage-satellites {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+#siri-overlay.processing .sage-orbit-ring,
+#siri-overlay.processing .sage-satellites {
+  opacity: 1;
+}
+
+.sage-orbit-ring.o1 {
+  border: 2.5px solid transparent;
+  border-top-color: #a855f7;
+  border-right-color: #ec4899;
+  animation: sage-spin-cw 1.15s linear infinite;
+}
+
+.sage-orbit-ring.o2 {
+  inset: 9px;
+  border: 2px solid transparent;
+  border-bottom-color: #f59e0b;
+  border-left-color: #38bdf8;
+  animation: sage-spin-ccw 0.85s linear infinite;
+}
+
+.sage-satellites {
+  animation: sage-spin-cw 1.8s linear infinite;
+}
+
+.sage-sat {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.sage-sat.s1 {
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #c084fc;
+  box-shadow: 0 0 10px #c084fc;
+}
+
+.sage-sat.s2 {
+  bottom: 8px;
+  left: 6px;
+  background: #fbbf24;
+  box-shadow: 0 0 10px #fbbf24;
+}
+
+.sage-sat.s3 {
+  bottom: 8px;
+  right: 6px;
+  background: #f472b6;
+  box-shadow: 0 0 10px #f472b6;
+}
+
+@keyframes sage-spin-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sage-spin-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+/* SPEAKING: 11-Bar Harmonic Equalizer */
+.aura-container {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  height: 46px;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.72);
+  pointer-events: none;
+  transition: opacity 0.3s ease, transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+#siri-overlay.speaking .aura-container {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.aura-bar {
+  width: 5px;
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: center;
+  background: linear-gradient(180deg, #38bdf8, #6366f1);
+  box-shadow: 0 0 10px rgba(99, 102, 241, 0.45);
+}
+
+#siri-overlay.speaking .aura-bar {
+  animation: sage-speak-wave 0.72s infinite ease-in-out;
+}
+
+.aura-bar:nth-child(1)  { animation-delay: -0.50s; background: linear-gradient(180deg, #06b6d4, #3b82f6); }
+.aura-bar:nth-child(2)  { animation-delay: -0.35s; background: linear-gradient(180deg, #3b82f6, #6366f1); }
+.aura-bar:nth-child(3)  { animation-delay: -0.20s; background: linear-gradient(180deg, #6366f1, #8b5cf6); }
+.aura-bar:nth-child(4)  { animation-delay: -0.05s; background: linear-gradient(180deg, #8b5cf6, #ec4899); }
+.aura-bar:nth-child(5)  { animation-delay: -0.45s; background: linear-gradient(180deg, #ec4899, #38bdf8); }
+.aura-bar:nth-child(6)  { animation-delay:  0.00s; background: linear-gradient(180deg, #38bdf8, #8b5cf6); }
+.aura-bar:nth-child(7)  { animation-delay: -0.45s; background: linear-gradient(180deg, #ec4899, #38bdf8); }
+.aura-bar:nth-child(8)  { animation-delay: -0.05s; background: linear-gradient(180deg, #8b5cf6, #ec4899); }
+.aura-bar:nth-child(9)  { animation-delay: -0.20s; background: linear-gradient(180deg, #6366f1, #8b5cf6); }
+.aura-bar:nth-child(10) { animation-delay: -0.35s; background: linear-gradient(180deg, #3b82f6, #6366f1); }
+.aura-bar:nth-child(11) { animation-delay: -0.50s; background: linear-gradient(180deg, #06b6d4, #3b82f6); }
+
+@keyframes sage-speak-wave {
+  0%, 100% { transform: scaleY(0.22); opacity: 0.65; }
+  35% { transform: scaleY(0.98); opacity: 1; }
+  65% { transform: scaleY(0.48); opacity: 0.85; }
+}
+
+/* Caption & State Badge */
+.sage-caption-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  position: relative;
+  z-index: 2;
+}
+
+.sage-state-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sage-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  transition: all 0.3s ease;
+}
+
+.sage-state-badge .badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: sage-dot-blink 1s infinite ease-in-out;
+}
+
+@keyframes sage-dot-blink {
+  0%, 100% { opacity: 0.4; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+#siri-overlay.processing .sage-state-badge {
+  color: #c084fc;
+  background: rgba(139, 92, 246, 0.16);
+  border-color: rgba(167, 139, 250, 0.38);
+}
+
+#siri-overlay.speaking .sage-state-badge {
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.38);
 }
 
 #siri-text {
-  font-size: 1.5rem; /* Smaller size */
-  font-weight: 300;
-  color: white;
-  text-shadow: 0 2px 10px rgba(0,0,0,0.5);
-  margin-bottom: 30px;
-  text-align: center;
-  max-width: 80%;
-  
-  /* 2 Lines Max */
-  line-height: 1.5em;
-  max-height: 3em; 
+  font-size: 1.05rem;
+  font-weight: 500;
+  color: var(--text-main);
+  line-height: 1.4em;
+  max-height: 2.8em;
   overflow-y: auto;
   scroll-behavior: smooth;
-  -ms-overflow-style: none;  /* IE and Edge */
-  scrollbar-width: none;  /* Firefox */
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
+
 #siri-text::-webkit-scrollbar {
   display: none;
 }
 
-.aura-container {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: center;
-  height: 50px;
-}
-
-.aura-bar {
-  width: 8px;
-  height: 100%;
-  border-radius: 10px;
-  animation: aura-bounce 1s infinite ease-in-out;
-}
-
-.aura-bar:nth-child(1) { animation-delay: -0.4s; background: #3b82f6; }
-.aura-bar:nth-child(2) { animation-delay: -0.2s; background: #ef4444; }
-.aura-bar:nth-child(3) { animation-delay: 0s; background: #10b981; }
-.aura-bar:nth-child(4) { animation-delay: -0.2s; background: #f59e0b; }
-.aura-bar:nth-child(5) { animation-delay: -0.4s; background: #8b5cf6; }
-
-@keyframes aura-bounce {
-  0%, 100% { transform: scaleY(0.3); }
-  50% { transform: scaleY(1); }
-}
-
-#siri-overlay.processing .aura-bar {
-  animation: aura-spin 1s infinite linear;
-  background: #ef4444;
-}
-
-@keyframes aura-spin {
-  0% { transform: scaleY(1); opacity: 1; }
-  50% { transform: scaleY(0.5); opacity: 0.5; }
-  100% { transform: scaleY(1); opacity: 1; }
-}
-
-#siri-overlay.speaking .aura-bar {
-  animation: aura-pulse 0.5s infinite alternate;
-  background: #3b82f6;
-}
-
-@keyframes aura-pulse {
-  0% { transform: scaleY(0.4); opacity: 0.6; }
-  100% { transform: scaleY(1.2); opacity: 1; }
-}
-
-/* Mobile Adjustments for AI Overlay */
+/* Mobile Adjustments for Sage Voice Dock */
 @media (max-width: 768px) {
   #siri-overlay {
-    height: 200px;
-    padding-bottom: 80px; /* Clear bottom nav */
+    padding: 0 0.75rem 82px;
+  }
+  .sage-dock {
+    padding: 0.75rem 1rem;
+    gap: 0.85rem;
+    border-radius: 20px;
+  }
+  .sage-stage {
+    width: 58px;
+    height: 58px;
+  }
+  #siri-overlay.speaking .sage-stage {
+    width: 84px;
   }
   #siri-text {
-    font-size: 1.1rem;
-    margin-bottom: 15px;
-    max-width: 95%;
-    line-height: 1.4em;
-    max-height: 2.8em;
+    font-size: 0.95rem;
   }
 }
