@@ -28,6 +28,9 @@ export function initAI() {
   let isSubmitting = false;
   let isVoiceSession = false;
   let wakeWordTriggered = false;
+  let micStartedOnce = false;
+  let hasUserGesture = Boolean(typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive);
+  let detachGestureListeners = null;
   let conversationPhase = 'idle'; // 'idle' | 'listening_command' | 'processing' | 'speaking' | 'grace_wait' | 'grace_listening' | 'asking_help' | 'awaiting_help_reply' | 'listening_help_reply'
   let recognition = null;
   let manualVoiceTimeout = null;
@@ -301,6 +304,7 @@ export function initAI() {
 
   if (wakeToggleBtn) {
     wakeToggleBtn.onclick = () => {
+      hasUserGesture = true;
       wakeWordEnabled = !wakeWordEnabled;
       localStorage.setItem('sage_wakeword_enabled', String(wakeWordEnabled));
       syncHeaderButtons();
@@ -401,6 +405,9 @@ export function initAI() {
 
     recognition.onstart = () => {
       isListening = true;
+      micStartedOnce = true;
+      window.hasMicPermissionError = false;
+      detachGestureListeners?.();
       if (botIcon) botIcon.style.boxShadow = '0 0 20px rgba(52, 211, 153, 0.6)';
       if (micBtn && (manualVoice || wakeWordTriggered)) {
         micBtn.style.color = 'var(--success-color)';
@@ -468,9 +475,13 @@ export function initAI() {
       }
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'audio-capture') {
         isListening = false;
-        window.hasMicPermissionError = true;
         clearTimeout(restartTimeout);
         resetVoiceSession();
+        // Only lock out retries if permission failed after a real user gesture (not pre-gesture boot block)
+        if (hasUserGesture || event.error === 'audio-capture') {
+          window.hasMicPermissionError = true;
+          detachGestureListeners?.();
+        }
       }
     };
 
@@ -482,6 +493,10 @@ export function initAI() {
       }
 
       if (isSpeaking || isSubmitting || conversationPhase === 'speaking' || conversationPhase === 'asking_help' || conversationPhase === 'farewell') {
+        return;
+      }
+
+      if (!micStartedOnce && !hasUserGesture && !manualVoice && !wakeWordTriggered) {
         return;
       }
 
@@ -500,6 +515,7 @@ export function initAI() {
 
     if (micBtn) {
       micBtn.onclick = () => {
+        hasUserGesture = true;
         window.hasMicPermissionError = false;
         if (currentUtterance) {
           currentUtterance.onstart = null;
@@ -523,28 +539,35 @@ export function initAI() {
       };
     }
 
+    const gestureEvents = ['pointerdown', 'click', 'keydown', 'touchend'];
+    const startOnInteraction = () => {
+      hasUserGesture = true;
+      if (!wakeWordEnabled || isListening || isSpeaking || isSubmitting) return;
+      window.hasMicPermissionError = false;
+      try {
+        if (!recognition) initSpeechEngine();
+        recognition.start();
+      } catch (_) {
+        initSpeechEngine();
+        try { recognition.start(); } catch (_) {}
+      }
+    };
+
+    detachGestureListeners = () => {
+      gestureEvents.forEach((evt) => document.removeEventListener(evt, startOnInteraction, { capture: true }));
+    };
+
     if (wakeWordEnabled) {
       try {
         recognition.start();
       } catch (_) {}
 
-      const startOnInteraction = () => {
-        if (wakeWordEnabled && !isListening && !isSpeaking && !window.hasMicPermissionError) {
-          try { recognition.start(); } catch (_) {}
-        }
-        document.removeEventListener('click', startOnInteraction);
-        document.removeEventListener('keydown', startOnInteraction);
-        document.removeEventListener('touchstart', startOnInteraction);
-      };
-
-      document.addEventListener('click', startOnInteraction);
-      document.addEventListener('keydown', startOnInteraction);
-      document.addEventListener('touchstart', startOnInteraction, { passive: true });
+      gestureEvents.forEach((evt) => document.addEventListener(evt, startOnInteraction, { capture: true, passive: true }));
     }
 
     // Watchdog pacemaker
     setInterval(() => {
-      if (wakeWordEnabled && !isListening && !isSpeaking && !isSubmitting && !window.hasMicPermissionError) {
+      if (wakeWordEnabled && (micStartedOnce || hasUserGesture) && !isListening && !isSpeaking && !isSubmitting && !window.hasMicPermissionError) {
         scheduleRecognitionRestart(100);
       }
     }, 5000);
