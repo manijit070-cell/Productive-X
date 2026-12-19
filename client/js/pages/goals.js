@@ -48,6 +48,18 @@ async function loadGoals() {
       const list = document.getElementById('goals-list');
       list.innerHTML = '';
 
+      if (res.data.length === 0) {
+        list.innerHTML = `
+          <div class="card glass empty-state-card" style="grid-column: 1 / -1;">
+            <div class="dash-empty-state" style="padding: 2.5rem 1rem;">
+              <i class="fa-solid fa-bullseye"></i>
+              <p>No active goals yet. Click <strong>Add Goal</strong> to set your next milestone.</p>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       res.data.forEach(goal => {
         const div = document.createElement('div');
         div.className = 'card glass';

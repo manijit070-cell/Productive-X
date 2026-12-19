@@ -83,9 +83,9 @@ async function loadTasks() {
             <div class="flex justify-between items-center">
               ${dateHtml}
               <div class="task-actions flex gap-1">
-                <button class="btn btn-secondary btn-move-prev mobile-only" style="padding: 0.2rem 0.5rem; font-size: 0.8rem" ${!hasPrev ? 'disabled style="opacity: 0.3"' : ''}><i class="fa-solid fa-arrow-up"></i></button>
-                <button class="btn btn-secondary btn-move-next mobile-only" style="padding: 0.2rem 0.5rem; font-size: 0.8rem" ${!hasNext ? 'disabled style="opacity: 0.3"' : ''}><i class="fa-solid fa-arrow-down"></i></button>
-                <button class="btn btn-secondary btn-delete" style="padding: 0.2rem 0.5rem; font-size: 0.8rem"><i class="fa-solid fa-trash"></i></button>
+                <button class="btn btn-secondary btn-move-prev mobile-only" aria-label="Move task to previous column" style="padding: 0.25rem 0.55rem; font-size: 0.8rem;${!hasPrev ? ' opacity: 0.35;' : ''}" ${!hasPrev ? 'disabled' : ''}><i class="fa-solid fa-arrow-up"></i></button>
+                <button class="btn btn-secondary btn-move-next mobile-only" aria-label="Move task to next column" style="padding: 0.25rem 0.55rem; font-size: 0.8rem;${!hasNext ? ' opacity: 0.35;' : ''}" ${!hasNext ? 'disabled' : ''}><i class="fa-solid fa-arrow-down"></i></button>
+                <button class="btn btn-secondary btn-delete" aria-label="Delete task" style="padding: 0.25rem 0.55rem; font-size: 0.8rem"><i class="fa-solid fa-trash"></i></button>
               </div>
             </div>
           `;
@@ -151,15 +151,16 @@ async function loadTasks() {
             input.type = 'text';
             input.value = oldTitle;
             input.className = 'form-control';
-            input.style.padding = '0.2rem';
+            input.style.padding = '0.35rem 0.5rem';
             input.style.marginBottom = '0.5rem';
+            let cancelled = false;
 
             input.onblur = async () => {
-              const newTitle = input.value.trim();
+              const newTitle = cancelled ? oldTitle : input.value.trim();
               e.target.innerText = newTitle || oldTitle;
               e.target.style.display = 'block';
               input.remove();
-              if (newTitle && newTitle !== oldTitle) {
+              if (!cancelled && newTitle && newTitle !== oldTitle) {
                 try {
                   await api.updateTask(task._id, { title: newTitle });
                 } catch (err) {
@@ -169,7 +170,13 @@ async function loadTasks() {
               }
             };
 
-            input.onkeydown = (ev) => { if (ev.key === 'Enter') input.blur(); };
+            input.onkeydown = (ev) => {
+              if (ev.key === 'Enter') input.blur();
+              if (ev.key === 'Escape') {
+                cancelled = true;
+                input.blur();
+              }
+            };
 
             e.target.style.display = 'none';
             e.target.parentNode.insertBefore(input, e.target);

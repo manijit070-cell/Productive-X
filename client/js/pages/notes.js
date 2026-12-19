@@ -2,7 +2,14 @@ import { api } from '../api.js';
 import { showToast, customConfirm } from '../components/ui.js';
 
 let masonryInstance = null;
-const colors = ['#1E293B', '#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
+const colors = ['#1E293B', '#1D4ED8', '#047857', '#B45309', '#B91C1C', '#6D28D9'];
+const LEGACY_COLOR_MAP = {
+  '#3B82F6': '#1D4ED8',
+  '#10B981': '#047857',
+  '#F59E0B': '#B45309',
+  '#EF4444': '#B91C1C',
+  '#8B5CF6': '#6D28D9'
+};
 
 export async function initNotes() {
   const container = document.getElementById('module-notes');
@@ -43,34 +50,43 @@ async function loadNotes() {
       }
       grid.innerHTML = '';
 
+      if (res.data.length === 0) {
+        grid.innerHTML = `
+          <div class="card glass empty-state-card" style="width: 100%;">
+            <div class="dash-empty-state" style="padding: 2.5rem 1rem;">
+              <i class="fa-solid fa-note-sticky"></i>
+              <p>No notes yet. Click <strong>New Note</strong> to capture ideas quickly.</p>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       res.data.forEach(note => {
         const div = document.createElement('div');
         div.className = 'note-item';
-        div.style.width = '300px';
-        div.style.margin = '10px';
-        div.style.backgroundColor = note.colorLabel || '#1E293B';
-        div.style.borderRadius = '12px';
-        div.style.padding = '1.5rem';
-        div.style.border = '1px solid var(--card-border)';
-        div.style.position = 'relative';
-        div.style.transition = 'transform 0.2s';
-        div.style.color = '#f8fafc';
+        const rawBg = note.colorLabel || '#1E293B';
+        div.style.backgroundColor = LEGACY_COLOR_MAP[rawBg] || rawBg;
 
         const colorOptionsHtml = colors
-          .map(c => `<div class="color-dot" data-color="${c}" style="width:15px;height:15px;border-radius:50%;background:${c};cursor:pointer;border:1px solid #fff"></div>`)
+          .map(c => `<button type="button" class="color-dot" data-color="${c}" aria-label="Change note color" style="background:${c};"></button>`)
           .join('');
 
         div.innerHTML = `
-          <div style="display:flex; justify-content:space-between; margin-bottom: 1rem;">
-            <input type="text" class="note-title" style="background:transparent; border:none; color:#ffffff; font-size:1.1rem; font-weight:600; width:80%; outline:none;">
-            <i class="fa-solid fa-thumbtack btn-pin" style="color: ${note.isPinned ? '#fbbf24' : 'rgba(255,255,255,0.65)'}; cursor:pointer;"></i>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 0.85rem; gap: 0.5rem;">
+            <input type="text" class="note-title" aria-label="Note title">
+            <button type="button" class="note-icon-btn btn-pin ${note.isPinned ? 'is-pinned' : ''}" aria-label="${note.isPinned ? 'Unpin note' : 'Pin note'}">
+              <i class="fa-solid fa-thumbtack"></i>
+            </button>
           </div>
-          <textarea class="note-content" style="background:transparent; border:none; color:rgba(255,255,255,0.92); width:100%; min-height:100px; resize:none; outline:none; font-family:inherit;"></textarea>
-          <div style="display:flex; justify-content:space-between; margin-top:1rem; align-items:center;">
-            <div class="color-picker flex gap-1" style="opacity:0; transition:0.2s;">
+          <textarea class="note-content" aria-label="Note content"></textarea>
+          <div class="note-footer">
+            <div class="color-picker flex gap-1">
               ${colorOptionsHtml}
             </div>
-            <i class="fa-solid fa-trash btn-delete" style="cursor:pointer; color:rgba(255,255,255,0.8)"></i>
+            <button type="button" class="note-icon-btn btn-delete" aria-label="Delete note">
+              <i class="fa-solid fa-trash"></i>
+            </button>
           </div>
         `;
 
@@ -79,9 +95,6 @@ async function loadNotes() {
         const contentInput = div.querySelector('.note-content');
         titleInput.value = note.title || '';
         contentInput.value = note.content || '';
-
-        div.onmouseenter = () => { div.querySelector('.color-picker').style.opacity = '1'; };
-        div.onmouseleave = () => { div.querySelector('.color-picker').style.opacity = '0'; };
 
         let typingTimer;
         const saveNote = () => {

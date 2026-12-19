@@ -30,6 +30,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const otpEmailDisplay = document.getElementById('otp-email-display');
   const otpInput = document.getElementById('login-otp');
 
+  document.querySelectorAll('[data-toggle-password]').forEach((toggleBtn) => {
+    toggleBtn.addEventListener('click', () => {
+      const targetId = toggleBtn.getAttribute('data-toggle-password');
+      const input = document.getElementById(targetId);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      toggleBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      toggleBtn.innerHTML = show
+        ? '<i class="fa-regular fa-eye-slash"></i>'
+        : '<i class="fa-regular fa-eye"></i>';
+    });
+  });
+
   let currentEmail = '';
   let currentName = '';
   let currentPassword = '';

@@ -805,11 +805,13 @@ export function initCharts(taskData = [0, 0, 0], expenseData = [1, 0], totalTask
     const mainText = getThemeColor('--text-main') || '#f8fafc';
     const mutedText = getThemeColor('--text-muted') || '#94a3b8';
     const cardBorder = getThemeColor('--card-border') || 'rgba(255,255,255,0.08)';
+    const tooltipBg = getThemeColor('--chart-tooltip-bg') || 'rgba(15, 23, 42, 0.95)';
 
     // Fallback data if everything is 0 so chart still renders an adorable outline
     const safeTaskData = (todo === 0 && inprog === 0 && comp === 0) ? [1, 0, 0] : taskData;
+    const emptyRing = getThemeColor('--gauge-track') || cardBorder;
     const taskColors = (todo === 0 && inprog === 0 && comp === 0) 
-      ? ['rgba(255,255,255,0.1)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0.05)']
+      ? [emptyRing, emptyRing, emptyRing]
       : ['#818cf8', '#f59e0b', '#10b981'];
 
     // Adorable Task Doughnut Chart
@@ -859,7 +861,7 @@ export function initCharts(taskData = [0, 0, 0], expenseData = [1, 0], totalTask
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: 'rgba(15, 23, 42, 0.95)',
+            backgroundColor: tooltipBg,
             titleColor: mainText,
             bodyColor: mutedText,
             borderColor: cardBorder,
@@ -920,7 +922,7 @@ export function initCharts(taskData = [0, 0, 0], expenseData = [1, 0], totalTask
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: 'rgba(15, 23, 42, 0.95)',
+            backgroundColor: tooltipBg,
             titleColor: mainText,
             bodyColor: mutedText,
             borderColor: cardBorder,

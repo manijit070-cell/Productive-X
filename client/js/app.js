@@ -14,9 +14,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Start profile loading
   const loadProfilePromise = api.getProfile().then(profileRes => {
-    if (profileRes.success) {
-      document.getElementById('user-name-display').textContent = profileRes.name;
-      document.getElementById('user-avatar').textContent = profileRes.name.charAt(0).toUpperCase();
+    if (profileRes && profileRes.success) {
+      const displayName = (profileRes.name || profileRes.data?.name || 'User').trim() || 'User';
+      document.getElementById('user-name-display').textContent = displayName;
+      document.getElementById('user-avatar').textContent = displayName.charAt(0).toUpperCase();
       const heroGreeting = document.getElementById('dash-greeting-title');
       if (heroGreeting) {
         const greetingHour = new Date().getHours();
@@ -24,7 +25,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (greetingHour >= 12 && greetingHour < 17) prefix = 'Good afternoon';
         else if (greetingHour >= 17 && greetingHour < 22) prefix = 'Good evening';
         else if (greetingHour >= 22 || greetingHour < 5) prefix = 'Night owl mode';
-        heroGreeting.textContent = `${prefix}, ${profileRes.name} ✨`;
+        heroGreeting.textContent = `${prefix}, ${displayName} ✨`;
       }
     }
   }).catch(error => {
@@ -136,10 +137,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     localStorage.setItem('theme', theme);
 
     if (theme === 'light') {
-      if (themeBtn) themeBtn.innerHTML = '<i class="fa-solid fa-sun"></i>';
+      if (themeBtn) {
+        themeBtn.innerHTML = '<i class="fa-solid fa-sun"></i>';
+        themeBtn.setAttribute('aria-label', 'Switch to dark mode');
+      }
       if (themeCheckbox) themeCheckbox.checked = false;
     } else {
-      if (themeBtn) themeBtn.innerHTML = '<i class="fa-solid fa-moon"></i>';
+      if (themeBtn) {
+        themeBtn.innerHTML = '<i class="fa-solid fa-moon"></i>';
+        themeBtn.setAttribute('aria-label', 'Switch to light mode');
+      }
       if (themeCheckbox) themeCheckbox.checked = true;
     }
 
@@ -260,3 +267,18 @@ async function loadDashboard() {
     console.error(error);
   }
 }
+
+
+// Keyboard accessibility for custom [role="button"] nav controls & modal Escape handling
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const mobileMoreModal = document.getElementById('mobile-more-modal');
+    if (mobileMoreModal?.classList.contains('active')) {
+      mobileMoreModal.classList.remove('active');
+    }
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('.nav-item, .bottom-nav-item, .mobile-more-item')) {
+    e.preventDefault();
+    e.target.click();
+  }
+});

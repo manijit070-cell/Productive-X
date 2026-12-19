@@ -37,6 +37,18 @@ async function loadHabits() {
       const list = document.getElementById('habits-list');
       list.innerHTML = '';
 
+      if (res.data.length === 0) {
+        list.innerHTML = `
+          <div class="card glass empty-state-card" style="grid-column: 1 / -1;">
+            <div class="dash-empty-state" style="padding: 2.5rem 1rem;">
+              <i class="fa-solid fa-fire"></i>
+              <p>No habits tracked yet. Click <strong>Add Habit</strong> to build a daily streak.</p>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
       res.data.forEach(habit => {
         const div = document.createElement('div');
         div.className = 'card glass flex-col';
@@ -61,9 +73,9 @@ async function loadHabits() {
           <div class="flex justify-between items-start">
             <div>
               <h3 style="margin-bottom: 0.25rem; font-size:1.2rem;">${escapeHtml(habit.name)}</h3>
-              <span style="font-size: 0.9rem; color: var(--success-color); font-weight:600;"><i class="fa-solid fa-fire"></i> ${habit.streak} Day Streak</span>
+              <span class="habit-streak-badge tabular-num" style="font-size: 0.9rem; color: var(--success-color); font-weight:600;"><i class="fa-solid fa-fire"></i> ${habit.streak} Day Streak</span>
             </div>
-            <button class="btn btn-delete" style="background:transparent; color:var(--text-muted);"><i class="fa-solid fa-trash"></i></button>
+            <button class="btn btn-delete" aria-label="Delete habit" style="background:transparent; color:var(--text-muted);"><i class="fa-solid fa-trash"></i></button>
           </div>
           
           <div style="margin: 1rem 0;">
@@ -106,7 +118,7 @@ async function loadHabits() {
             checkBtn.style.opacity = '0.5';
             checkBtn.style.cursor = 'not-allowed';
 
-            const streakEl = div.querySelector('span[style*="var(--success-color)"]');
+            const streakEl = div.querySelector('.habit-streak-badge');
             if (streakEl) streakEl.innerHTML = `<i class="fa-solid fa-fire"></i> ${habit.streak + 1} Day Streak`;
 
             const historyBars = div.querySelectorAll('div[title]');

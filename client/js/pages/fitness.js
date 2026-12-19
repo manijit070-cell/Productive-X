@@ -203,11 +203,18 @@ function renderFitnessUI() {
 
     const ul = document.getElementById('fit-today-exercises');
     ul.innerHTML = '';
-    (todayWorkout.exercises || []).forEach(ex => {
+    const exercises = todayWorkout.exercises || [];
+    if (exercises.length === 0) {
       const li = document.createElement('li');
-      li.textContent = ex;
+      li.textContent = 'Active recovery / mobility rest day';
       ul.appendChild(li);
-    });
+    } else {
+      exercises.forEach(ex => {
+        const li = document.createElement('li');
+        li.textContent = ex;
+        ul.appendChild(li);
+      });
+    }
 
     const logBtn = document.getElementById('btn-log-workout');
     if (todayLog && todayLog.completedWorkout) {

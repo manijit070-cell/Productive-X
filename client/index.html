@@ -3,179 +3,165 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Productive X - Login</title>
+  <title>Productive-X | Personal Command Workspace</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css?v=6">
+  <link rel="stylesheet" href="css/components.css?v=6">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-  <script src="https://cdn.jsdelivr.net/npm/motion@11.11.13/dist/motion.js"></script>
-  <link rel="stylesheet" href="css/style.css?v=3">
-  <link rel="stylesheet" href="css/components.css?v=3">
-  <style>
-    .auth-container {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: var(--bg-gradient);
-      padding: 1.5rem;
-      position: relative;
-      overflow-y: auto;
-    }
-    .auth-container::before {
-      content: '';
-      position: absolute;
-      width: 450px;
-      height: 450px;
-      background: radial-gradient(circle, rgba(99, 102, 241, 0.2) 0%, transparent 70%);
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      pointer-events: none;
-    }
-    .auth-card {
-      width: 100%;
-      max-width: 420px;
-      padding: 2.75rem 2.5rem;
-      text-align: center;
-      border-radius: 24px;
-      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.1);
-      position: relative;
-      z-index: 2;
-    }
-    .auth-logo {
-      font-size: 2.2rem;
-      margin-bottom: 0.5rem;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .logo-brand {
-      font-family: 'Poppins', sans-serif;
-      font-weight: 800;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.5rem;
-      background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 50%, #ec4899 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-      color: transparent;
-      letter-spacing: -1px;
-      text-shadow: 0 10px 30px rgba(139, 92, 246, 0.3);
-      transition: transform 0.3s ease;
-      cursor: pointer;
-    }
-    .logo-brand:hover {
-      transform: scale(1.05);
-    }
-    .auth-subtitle {
-      color: var(--text-muted);
-      margin-bottom: 2rem;
-      font-size: 0.9rem;
-    }
-    .auth-tabs {
-      display: flex;
-      margin-bottom: 1.5rem;
-      border-bottom: 1px solid var(--card-border);
-    }
-    .auth-tab {
-      flex: 1;
-      padding: 0.75rem;
-      cursor: pointer;
-      color: var(--text-muted);
-      font-weight: 500;
-      transition: var(--transition);
-    }
-    .auth-tab.active {
-      color: var(--primary-color);
-      border-bottom: 2px solid var(--primary-color);
-    }
-    .form-group { text-align: left; }
-    .toggle-form { display: none; }
-    .toggle-form.active { display: block; }
-  </style>
+  <script src="https://cdn.jsdelivr.net/npm/motion@11.11.13/dist/motion.min.js"></script>
 </head>
-<body>
-  <div id="toast-container" class="toast-container"></div>
-
-  <div class="auth-container">
-    <div class="card glass auth-card">
-      <div class="auth-logo">
-        <div class="logo-brand">
-          <i class="fa-solid fa-bolt"></i> Productive X
-        </div>
-      </div>
-      <p class="auth-subtitle">One Workspace. Every Goal.</p>
-
-      <div class="auth-tabs" id="auth-tabs-container">
-        <div class="auth-tab active" id="tab-login">Login</div>
-        <div class="auth-tab" id="tab-register">Register</div>
-      </div>
-
-      <!-- Login Form (Step 1) -->
-      <form id="login-form" class="toggle-form active">
-        <div id="login-error" style="color: var(--danger-color); font-size: 0.9rem; margin-bottom: 1rem; text-align: center;"></div>
-        <div class="form-group">
-          <label class="form-label">Email</label>
-          <input type="email" id="login-email" class="form-control" required placeholder="Enter your email">
-        </div>
-        <div class="form-group">
-          <label class="form-label">Password (Optional for OTP)</label>
-          <input type="password" id="login-password" class="form-control" placeholder="Enter your password">
-        </div>
-        <div style="display: flex; gap: 10px; margin-top: 1rem;">
-          <button type="button" class="btn btn-secondary" id="btn-login-password" style="flex: 1;">
-            <i class="fa-solid fa-lock"></i> Login
-          </button>
-          <button type="submit" class="btn btn-primary" id="btn-login-request" style="flex: 1;">
-            <i class="fa-solid fa-envelope"></i> OTP Login
-          </button>
-        </div>
-      </form>
-
-      <!-- Register Form (Step 1) -->
-      <form id="register-form" class="toggle-form">
-        <div id="reg-error" style="color: var(--danger-color); font-size: 0.9rem; margin-bottom: 1rem; text-align: center;"></div>
-        <div class="form-group">
-          <label class="form-label">Full Name</label>
-          <input type="text" id="reg-name" class="form-control" required placeholder="Enter your name">
-        </div>
-        <div class="form-group">
-          <label class="form-label">Email</label>
-          <input type="email" id="reg-email" class="form-control" required placeholder="Enter your email">
-        </div>
-        <div class="form-group">
-          <label class="form-label">Create Password</label>
-          <input type="password" id="reg-password" class="form-control" minlength="6" required placeholder="Create a strong password">
-        </div>
-        <button type="submit" class="btn btn-primary" id="btn-reg-request" style="width: 100%; margin-top: 1rem;">
-          <i class="fa-solid fa-shield-check"></i> Send Verification OTP
-        </button>
-      </form>
-
-      <!-- Verify OTP Form (Step 2 - Shared) -->
-      <form id="verify-otp-form" class="toggle-form">
-        <div id="verify-error" style="color: var(--danger-color); font-size: 0.9rem; margin-bottom: 1rem; text-align: center;"></div>
-        <p style="color: var(--text-muted); font-size: 0.9rem; margin-bottom: 1rem;">
-          We've sent a 6-digit secure code to <strong id="otp-email-display" style="color: var(--text-main);">your email</strong>.
-        </p>
-        <div class="form-group">
-          <label class="form-label">Secure Code</label>
-          <input type="text" id="login-otp" class="form-control" required placeholder="000000" maxlength="6" inputmode="numeric" style="text-align: center; font-size: 1.5rem; letter-spacing: 0.5rem; font-weight: bold;">
-        </div>
-        <button type="submit" class="btn btn-primary" id="btn-verify-otp" style="width: 100%; margin-top: 1rem;">
-          <i class="fa-solid fa-shield-check"></i> Verify & Continue
-        </button>
-        <button type="button" class="btn btn-secondary" id="btn-resend-otp" style="width: 100%; margin-top: 0.5rem;">
-          Resend Code
-        </button>
-        <button type="button" class="btn btn-outline" id="btn-back-to-email" style="width: 100%; margin-top: 0.5rem;">
-          Go Back
-        </button>
-      </form>
-    </div>
+<body class="auth-page">
+  <div class="auth-ambient" aria-hidden="true">
+    <div class="auth-ambient-orb auth-ambient-orb-1"></div>
+    <div class="auth-ambient-orb auth-ambient-orb-2"></div>
+    <div class="auth-ambient-grid"></div>
   </div>
+
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <main class="auth-shell">
+    <section class="auth-showcase" aria-label="Productive-X capabilities">
+      <div class="auth-eyebrow">
+        <span class="auth-pulse-dot" aria-hidden="true"></span>
+        <span>Command Center &bull; Sage Multilingual AI</span>
+      </div>
+      <h1 class="auth-headline">
+        One calm workspace for tasks, focus, finances, and voice control.
+      </h1>
+      <p class="auth-lead">
+        Organize high-leverage goals on Kanban, track cashflow cleanly, log workouts, and command your workspace hands-free with <strong>Hey Sage</strong>.
+      </p>
+
+      <div class="auth-feature-grid">
+        <article class="auth-feature-card glass">
+          <div class="auth-feature-icon blue"><i class="fa-solid fa-microphone-lines"></i></div>
+          <div>
+            <h3>Hey Sage Voice Assistant</h3>
+            <p>Natural multilingual voice replies, instant tool actions, and smart daily briefings.</p>
+          </div>
+        </article>
+        <article class="auth-feature-card glass">
+          <div class="auth-feature-icon emerald"><i class="fa-solid fa-layer-group"></i></div>
+          <div>
+            <h3>Unified Execution Suite</h3>
+            <p>Kanban pipelines, Pomodoro sprints, streaks, notes, and automated rules synced live.</p>
+          </div>
+        </article>
+        <article class="auth-feature-card glass">
+          <div class="auth-feature-icon violet"><i class="fa-solid fa-chart-line"></i></div>
+          <div>
+            <h3>Clear Daily Telemetry</h3>
+            <p>Real-time momentum score and clean visual breakdowns with zero clutter.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="auth-container">
+      <div class="card glass auth-card">
+        <div class="logo-brand">
+          <div class="logo-mark" aria-hidden="true"><i class="fa-solid fa-bolt"></i></div>
+          <div>
+            <div class="logo-title">Productive-X</div>
+            <p class="logo-subtitle">Sign in or create your workspace</p>
+          </div>
+        </div>
+
+        <div class="auth-tabs" id="auth-tabs-container" role="tablist" aria-label="Authentication mode">
+          <button type="button" class="auth-tab active" id="tab-login" role="tab" aria-selected="true">Sign In</button>
+          <button type="button" class="auth-tab" id="tab-register" role="tab" aria-selected="false">Create Account</button>
+        </div>
+
+        <!-- Login Form -->
+        <form id="login-form" class="auth-form active" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="login-email">Email Address</label>
+            <div class="input-with-icon">
+              <i class="fa-regular fa-envelope input-prefix-icon" aria-hidden="true"></i>
+              <input type="email" id="login-email" class="form-control" autocomplete="email" required placeholder="name@example.com">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="login-password">Password <span class="label-hint">(or use Email Code below)</span></label>
+            <div class="input-with-icon">
+              <i class="fa-solid fa-lock input-prefix-icon" aria-hidden="true"></i>
+              <input type="password" id="login-password" class="form-control" autocomplete="current-password" placeholder="Enter your password">
+              <button type="button" class="password-toggle-btn" data-toggle-password="login-password" aria-label="Show password">
+                <i class="fa-regular fa-eye"></i>
+              </button>
+            </div>
+          </div>
+
+          <div id="login-error" class="error-msg" role="alert" aria-live="polite"></div>
+
+          <button type="button" class="btn btn-primary auth-submit-btn" id="btn-login-password">
+            <i class="fa-solid fa-right-to-bracket"></i> Sign In with Password
+          </button>
+
+          <div class="auth-divider"><span>or passwordless</span></div>
+
+          <button type="submit" class="btn btn-secondary auth-submit-btn" id="btn-login-request">
+            <i class="fa-solid fa-envelope-open-text"></i> Email Verification Code
+          </button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="register-form" class="auth-form" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="reg-name">Full Name</label>
+            <div class="input-with-icon">
+              <i class="fa-regular fa-user input-prefix-icon" aria-hidden="true"></i>
+              <input type="text" id="reg-name" class="form-control" autocomplete="name" required placeholder="Alex Rivera">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="reg-email">Email Address</label>
+            <div class="input-with-icon">
+              <i class="fa-regular fa-envelope input-prefix-icon" aria-hidden="true"></i>
+              <input type="email" id="reg-email" class="form-control" autocomplete="email" required placeholder="name@example.com">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="reg-password">Create Password</label>
+            <div class="input-with-icon">
+              <i class="fa-solid fa-lock input-prefix-icon" aria-hidden="true"></i>
+              <input type="password" id="reg-password" class="form-control" autocomplete="new-password" required placeholder="Minimum 6 characters">
+              <button type="button" class="password-toggle-btn" data-toggle-password="reg-password" aria-label="Show password">
+                <i class="fa-regular fa-eye"></i>
+              </button>
+            </div>
+          </div>
+          <div id="reg-error" class="error-msg" role="alert" aria-live="polite"></div>
+          <button type="submit" class="btn btn-primary auth-submit-btn" id="btn-reg-request">
+            <i class="fa-solid fa-user-plus"></i> Send Verification Code
+          </button>
+        </form>
+
+        <!-- Step 2: Verify OTP -->
+        <form id="verify-otp-form" class="auth-form" novalidate>
+          <div class="otp-banner">
+            <div class="otp-banner-icon"><i class="fa-solid fa-shield-halved"></i></div>
+            <p class="otp-banner-text">Enter the 6-digit code sent to <strong id="otp-email-display">your email</strong></p>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="login-otp">6-Digit Verification Code</label>
+            <input type="text" id="login-otp" class="form-control otp-input" required placeholder="000000" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+          </div>
+          <div id="verify-error" class="error-msg" role="alert" aria-live="polite"></div>
+          <button type="submit" class="btn btn-primary auth-submit-btn" id="btn-verify-otp">
+            <i class="fa-solid fa-shield-check"></i> Verify &amp; Continue
+          </button>
+          <div class="auth-otp-actions">
+            <button type="button" class="btn-link" id="btn-resend-otp">Resend Code</button>
+            <button type="button" class="btn-link" id="btn-back-to-email"><i class="fa-solid fa-arrow-left"></i> Change Email</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
 
   <script type="module" src="js/auth.js"></script>
 </body>

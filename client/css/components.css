@@ -123,16 +123,27 @@
   padding: 0.75rem 1rem;
   background-color: var(--input-bg);
   border: 1px solid var(--card-border);
-  border-radius: 8px;
+  border-radius: 10px;
   color: var(--text-main);
-  font-size: 1rem;
-  transition: var(--transition);
+  font-size: 0.95rem;
+  font-family: inherit;
+  transition: border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
+}
+
+.form-control option {
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+:root[data-theme="light"] .form-control option {
+  background-color: #ffffff;
+  color: #0f172a;
 }
 
 .form-control:focus {
   outline: none;
   border-color: var(--primary-color);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
 }
 
 /* Modals */
@@ -165,7 +176,9 @@
   border: 1px solid var(--card-border);
   box-shadow: 0 25px 50px -12px var(--glass-shadow);
   transform: scale(0.95) translateY(20px);
-  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+  max-height: 90vh;
+  overflow-y: auto;
   opacity: 0;
 }
 
@@ -376,7 +389,9 @@
   font-size: 1rem;
   background: linear-gradient(135deg, #10b981, #06b6d4);
   box-shadow: 0 0 22px rgba(16, 185, 129, 0.65);
-  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+  max-height: 90vh;
+  overflow-y: auto;
 }
 
 .sage-core-icon {
@@ -680,5 +695,300 @@
   }
   #siri-text {
     font-size: 0.95rem;
+  }
+}
+
+
+/* ==========================================================================
+   COMPONENT CRAFT LAYER (v6): Buttons, Notes, Kanban, Pomodoro, Sliders
+   ========================================================================== */
+
+.btn {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+.btn-success {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  box-shadow: 0 8px 20px -8px rgba(16, 185, 129, 0.55);
+}
+
+.btn-success:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.btn-danger {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #ffffff;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  box-shadow: 0 8px 20px -8px rgba(239, 68, 68, 0.55);
+}
+
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.btn-sm {
+  padding: 0.42rem 0.78rem;
+  font-size: 0.82rem;
+  border-radius: 8px;
+}
+
+.btn-icon {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-icon-ghost {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.15s ease;
+}
+
+.btn-icon-ghost:hover {
+  background: var(--btn-secondary-bg);
+  color: var(--text-main);
+}
+
+.btn-icon-ghost:active {
+  transform: scale(0.94);
+}
+
+/* Macro 4-column -> 2x2 responsive inputs in Fitness module */
+.macro-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+@media (max-width: 640px) {
+  .macro-inputs-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Pomodoro Ring Stage */
+.pomodoro-card {
+  padding: clamp(1.4rem, 3vw, 2rem);
+}
+
+.pomodoro-ring-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 212px;
+  height: 212px;
+  margin: 0 auto;
+}
+
+.pomodoro-ring-aura {
+  position: absolute;
+  inset: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.16), transparent 68%);
+  pointer-events: none;
+}
+
+/* Notes Masonry Cards & Touch-Accessible Palette */
+.note-item {
+  width: 300px;
+  margin: 10px;
+  border-radius: 16px;
+  padding: 1.35rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  position: relative;
+  color: #f8fafc;
+  box-shadow: 0 14px 30px -14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, background-color 0.25s ease;
+}
+
+.note-item:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 20px 36px -14px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+@media (max-width: 480px) {
+  .note-item {
+    width: calc(100% - 12px);
+    margin: 6px;
+  }
+}
+
+.note-title {
+  background: transparent;
+  border: none;
+  color: #ffffff;
+  font-size: 1.08rem;
+  font-weight: 700;
+  width: 100%;
+  min-width: 0;
+  outline: none;
+  padding: 0.15rem 0;
+}
+
+.note-title::placeholder,
+.note-content::placeholder {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.note-content {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.92);
+  width: 100%;
+  min-height: 100px;
+  resize: none;
+  outline: none;
+  font-family: inherit;
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+
+.note-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.note-icon-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.78);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.15s ease;
+}
+
+.note-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.note-icon-btn.is-pinned {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.18);
+}
+
+.color-picker {
+  opacity: 0.48;
+  transition: opacity 0.2s ease;
+}
+
+.note-item:hover .color-picker,
+.note-item:focus-within .color-picker {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .color-picker {
+    opacity: 1;
+  }
+}
+
+.color-dot {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  padding: 0;
+  transition: transform 0.15s ease;
+}
+
+.color-dot:hover {
+  transform: scale(1.18);
+}
+
+/* Kanban Cards & Range Sliders */
+.kanban-card {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease, box-shadow 0.18s ease;
+  border: 1px solid var(--card-border);
+}
+
+.kanban-card:hover {
+  border-color: var(--glass-border-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.45);
+}
+
+input[type="range"].progress-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--btn-secondary-bg);
+  outline: none;
+}
+
+input[type="range"].progress-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--primary-color);
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].progress-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].progress-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--primary-color);
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  cursor: pointer;
+}
+
+.empty-state-cell {
+  border: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sage-core,
+  .sage-radar-ring,
+  .sage-orbit-ring,
+  .aura-blob {
+    animation: none !important;
   }
 }

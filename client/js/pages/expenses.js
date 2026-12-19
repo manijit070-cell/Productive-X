@@ -8,46 +8,48 @@ let allExpenses = [];
 export async function initExpenses() {
   const container = document.getElementById('module-expenses');
   container.innerHTML = `
-    <div class="flex justify-between items-center" style="margin-bottom: 2rem;">
+    <div class="flex justify-between items-center module-header-row" style="margin-bottom: 2rem;">
       <h2>Expense Tracker</h2>
-      <div class="flex gap-2">
-        <select id="expense-filter" class="form-control" style="width: 150px; padding: 0.5rem;">
+      <div class="flex gap-2 expense-toolbar">
+        <select id="expense-filter" class="form-control" style="width: 150px; padding: 0.5rem;" aria-label="Filter transactions by timeframe">
           <option value="all">All Time</option>
           <option value="month">This Month</option>
         </select>
-        <button class="btn btn-success" id="btn-add-income" style="background-color: var(--success-color); border-color: var(--success-color); color: white;"><i class="fa-solid fa-plus"></i> Add Income</button>
-        <button class="btn btn-danger" id="btn-add-expense" style="background-color: var(--danger-color); border-color: var(--danger-color); color: white;"><i class="fa-solid fa-minus"></i> Add Expense</button>
+        <button class="btn btn-success" id="btn-add-income"><i class="fa-solid fa-plus"></i> Add Income</button>
+        <button class="btn btn-danger" id="btn-add-expense"><i class="fa-solid fa-minus"></i> Add Expense</button>
       </div>
     </div>
     
     <div class="grid grid-cols-3 gap-4" style="margin-bottom: 2rem;">
       <div class="card glass text-center">
         <h3 style="color: var(--success-color)">Total Income</h3>
-        <h2 id="total-income">₹0.00</h2>
+        <h2 id="total-income" class="tabular-num">₹0.00</h2>
       </div>
       <div class="card glass text-center">
         <h3 style="color: var(--danger-color)">Total Expense</h3>
-        <h2 id="total-expense">₹0.00</h2>
+        <h2 id="total-expense" class="tabular-num">₹0.00</h2>
       </div>
       <div class="card glass text-center">
         <h3 style="color: var(--primary-color)">Balance</h3>
-        <h2 id="net-balance">₹0.00</h2>
+        <h2 id="net-balance" class="tabular-num">₹0.00</h2>
       </div>
     </div>
 
-    <div class="grid grid-cols-3 gap-4">
-      <div class="card glass col-span-2" style="grid-column: span 2;">
-        <table style="width: 100%; text-align: left; border-collapse: collapse;">
-          <thead>
-            <tr style="border-bottom: 1px solid var(--card-border);">
-              <th style="padding: 1rem;">Date</th>
-              <th style="padding: 1rem;">Category</th>
-              <th style="padding: 1rem;">Amount</th>
-              <th style="padding: 1rem; text-align: right;">Action</th>
-            </tr>
-          </thead>
-          <tbody id="expense-list"></tbody>
-        </table>
+    <div class="grid grid-cols-3 gap-4 expense-main-grid">
+      <div class="card glass col-span-2 expense-table-card">
+        <div class="table-responsive">
+          <table style="width: 100%; text-align: left; border-collapse: collapse;">
+            <thead>
+              <tr style="border-bottom: 1px solid var(--card-border);">
+                <th style="padding: 1rem;">Date</th>
+                <th style="padding: 1rem;">Category</th>
+                <th style="padding: 1rem;">Amount</th>
+                <th style="padding: 1rem; text-align: right;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="expense-list"></tbody>
+          </table>
+        </div>
       </div>
       <div class="card glass flex-col">
         <h3 style="margin-bottom: 1rem; text-align: center;">Expenses by Category</h3>
@@ -120,6 +122,7 @@ function renderExpenses() {
 
   let income = 0;
   let expense = 0;
+  let renderedRows = 0;
   const categoryTotals = {};
 
   const now = new Date();
@@ -132,6 +135,7 @@ function renderExpenses() {
       return;
     }
 
+    renderedRows++;
     const amt = Number(exp.amount) || 0;
     if (exp.type === 'Income') income += amt;
     else {
@@ -145,14 +149,14 @@ function renderExpenses() {
     const sign = exp.type === 'Income' ? '+' : '-';
 
     tr.innerHTML = `
-      <td style="padding: 1rem; font-size: 0.9rem; color: var(--text-muted);">${expDate.toLocaleDateString()}</td>
+      <td style="padding: 1rem; font-size: 0.9rem; color: var(--text-muted);" class="tabular-num">${expDate.toLocaleDateString()}</td>
       <td style="padding: 1rem; font-weight: 500;">
         <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${color}; margin-right:8px;"></span>
         ${escapeHtml(exp.category)}
       </td>
-      <td style="padding: 1rem; font-weight: 600; color: ${color};">${sign}₹${amt.toFixed(2)}</td>
+      <td style="padding: 1rem; font-weight: 600; color: ${color};" class="tabular-num">${sign}₹${amt.toFixed(2)}</td>
       <td style="padding: 1rem; text-align: right;">
-        <button class="btn btn-secondary btn-delete" style="padding: 0.2rem 0.5rem; border-radius: 4px;" ${exp._pending ? 'disabled' : ''}><i class="fa-solid fa-trash"></i></button>
+        <button class="btn btn-secondary btn-delete" aria-label="Delete transaction" style="padding: 0.35rem 0.6rem; border-radius: 6px;" ${exp._pending ? 'disabled' : ''}><i class="fa-solid fa-trash"></i></button>
       </td>
     `;
 
@@ -173,6 +177,19 @@ function renderExpenses() {
 
     list.appendChild(tr);
   });
+
+  if (renderedRows === 0) {
+    list.innerHTML = `
+      <tr>
+        <td colspan="4" class="empty-state-cell">
+          <div class="dash-empty-state" style="padding: 2rem 1rem;">
+            <i class="fa-solid fa-receipt"></i>
+            <p>No transactions for this period yet.</p>
+          </div>
+        </td>
+      </tr>
+    `;
+  }
 
   document.getElementById('total-income').textContent = `₹${income.toFixed(2)}`;
   document.getElementById('total-expense').textContent = `₹${expense.toFixed(2)}`;

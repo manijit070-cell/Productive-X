@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Productive X - Workspace</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,8 +20,11 @@
   <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
   <script src="https://unpkg.com/masonry-layout@4/dist/masonry.pkgd.min.js"></script>
 
-  <link rel="stylesheet" href="css/style.css?v=5">
-  <link rel="stylesheet" href="css/components.css?v=5">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css?v=6">
+  <link rel="stylesheet" href="css/components.css?v=6">
   <style>
     /* Sidebar */
     .sidebar {
@@ -529,51 +532,52 @@
         <!-- Pomodoro Module -->
         <section id="module-pomodoro" class="module-section">
           <h2>Pomodoro Timer</h2>
-          <div class="card glass text-center" style="max-width: 400px; margin: 2rem auto;">
+          <div class="card glass text-center pomodoro-card" style="max-width: 440px; margin: 2rem auto;">
             
             <div style="display: flex; justify-content: flex-end; margin-bottom: -1rem; position: relative; z-index: 10;">
-              <button id="pomodoro-settings-btn" class="btn btn-secondary" style="padding: 0.5rem; border-radius: 50%; width: 35px; height: 35px; display: flex; justify-content: center; align-items: center;">
+              <button id="pomodoro-settings-btn" class="btn btn-secondary btn-icon" aria-label="Configure Pomodoro intervals" title="Timer settings">
                 <i class="fa-solid fa-gear"></i>
               </button>
             </div>
 
-            <div id="pomodoro-settings-panel" style="display: none; background: var(--card-bg); border: 1px solid var(--card-border); padding: 1rem; border-radius: 8px; margin-bottom: 1rem; text-align: left;">
+            <div id="pomodoro-settings-panel" style="display: none; background: var(--card-bg); border: 1px solid var(--card-border); padding: 1rem; border-radius: 12px; margin-bottom: 1rem; text-align: left;">
               <div class="flex gap-2 mb-2">
                 <div style="flex: 1;">
-                  <label class="form-label">Focus (min)</label>
+                  <label class="form-label" for="pomo-focus-input">Focus (min)</label>
                   <input type="number" id="pomo-focus-input" class="form-control" value="25" min="1">
                 </div>
                 <div style="flex: 1;">
-                  <label class="form-label">Break (min)</label>
+                  <label class="form-label" for="pomo-break-input">Break (min)</label>
                   <input type="number" id="pomo-break-input" class="form-control" value="5" min="1">
                 </div>
               </div>
               <button id="pomodoro-save-settings" class="btn btn-primary" style="width: 100%; padding: 0.5rem;">Save</button>
             </div>
 
-            <div style="display: grid; place-items: center; width: 200px; height: 200px; margin: 0 auto;">
-              <svg id="pomodoro-svg" width="200" height="200" viewBox="0 0 200 200" style="grid-column: 1; grid-row: 1; transform: rotate(-90deg);">
+            <div class="pomodoro-ring-wrap">
+              <div class="pomodoro-ring-aura"></div>
+              <svg id="pomodoro-svg" width="212" height="212" viewBox="0 0 200 200" style="grid-column: 1; grid-row: 1; transform: rotate(-90deg);">
                 <circle cx="100" cy="100" r="90" fill="none" stroke="var(--card-border)" stroke-width="8"></circle>
                 <circle id="pomodoro-circle" cx="100" cy="100" r="90" fill="none" stroke="var(--primary-color)" stroke-width="8" stroke-linecap="round" stroke-dasharray="565.48" stroke-dashoffset="0" style="transition: stroke-dashoffset 1s linear, stroke 0.5s;"></circle>
               </svg>
               <div style="grid-column: 1; grid-row: 1; text-align: center; z-index: 2;">
-                <h1 id="pomodoro-display" style="font-size: 3rem; font-weight: 700; margin: 0; line-height: 1;">25:00</h1>
-                <p id="pomodoro-mode-text" style="color: var(--text-muted); font-size: 0.9rem; margin-top: 5px;">Focus Session</p>
+                <h1 id="pomodoro-display" class="tabular-num" style="font-size: 3.15rem; font-weight: 700; margin: 0; line-height: 1; letter-spacing: -0.04em;">25:00</h1>
+                <p id="pomodoro-mode-text" style="color: var(--text-muted); font-size: 0.9rem; margin-top: 6px;">Focus Session</p>
               </div>
             </div>
             
-            <div class="flex justify-center gap-2" style="margin-top: 2rem;">
+            <div class="flex justify-center gap-2" style="margin-top: 1.75rem;">
               <button class="btn btn-primary" id="pomodoro-start"><i class="fa-solid fa-play"></i> Start</button>
               <button class="btn btn-secondary" id="pomodoro-reset"><i class="fa-solid fa-rotate-right"></i> Reset</button>
             </div>
-            <button class="btn btn-secondary" id="pomodoro-mode" style="margin-top: 1rem; width: 100%;">Switch to Break</button>
+            <button class="btn btn-secondary" id="pomodoro-mode" style="margin-top: 0.85rem; width: 100%;">Switch to Break</button>
             
             <div style="margin-top: 2rem; border-top: 1px solid var(--card-border); padding-top: 1rem; text-align: left;">
               <div class="flex justify-between items-center" style="margin-bottom: 1rem;">
                 <h4 style="color: var(--text-main); margin: 0;">History (24h)</h4>
-                <span id="pomodoro-total-time" style="color: var(--primary-color); font-weight: 600;">0m Focused</span>
+                <span id="pomodoro-total-time" class="tabular-num" style="color: var(--primary-color); font-weight: 600;">0m Focused</span>
               </div>
-              <div id="pomodoro-sessions" style="display: flex; flex-direction: column; gap: 8px; max-height: 150px; overflow-y: auto;"></div>
+              <div id="pomodoro-sessions" style="display: flex; flex-direction: column; gap: 8px; max-height: 160px; overflow-y: auto;"></div>
             </div>
           </div>
         </section>
@@ -650,19 +654,19 @@
               <!-- Nutrition Card -->
               <div class="card glass">
                 <h3 style="color: var(--success-color); margin-bottom: 1rem;"><i class="fa-solid fa-utensils"></i> Nutrition Today</h3>
-                <div style="font-size: 1.8rem; font-weight: 700; text-align: center; margin-bottom: 0.5rem;" id="fit-calories">0 / 0 kcal</div>
-                <div class="flex justify-between text-center" style="color: var(--text-muted); font-size: 0.9rem;">
+                <div class="tabular-num" style="font-size: 1.8rem; font-weight: 700; text-align: center; margin-bottom: 0.5rem;" id="fit-calories">0 / 0 kcal</div>
+                <div class="flex justify-between text-center tabular-num" style="color: var(--text-muted); font-size: 0.9rem;">
                   <div><strong id="fit-protein" style="color: var(--text-main);">0 / 0g</strong><br>Protein</div>
                   <div><strong id="fit-carbs" style="color: var(--text-main);">0 / 0g</strong><br>Carbs</div>
                   <div><strong id="fit-fat" style="color: var(--text-main);">0 / 0g</strong><br>Fat</div>
                 </div>
                 <div style="margin-top: 1.5rem;">
                   <label class="form-label" style="font-size: 0.85rem;">Log Macros Eaten Today</label>
-                  <div class="flex gap-2" style="margin-bottom: 0.5rem;">
-                    <input type="number" id="fit-log-calories" class="form-control" placeholder="Cal" style="width: 25%;">
-                    <input type="number" id="fit-log-protein" class="form-control" placeholder="Pro (g)" style="width: 25%;">
-                    <input type="number" id="fit-log-carbs" class="form-control" placeholder="Carb (g)" style="width: 25%;">
-                    <input type="number" id="fit-log-fat" class="form-control" placeholder="Fat (g)" style="width: 25%;">
+                  <div class="macro-inputs-grid" style="margin-bottom: 0.65rem;">
+                    <input type="number" id="fit-log-calories" class="form-control" placeholder="Cal" aria-label="Calories">
+                    <input type="number" id="fit-log-protein" class="form-control" placeholder="Pro (g)" aria-label="Protein in grams">
+                    <input type="number" id="fit-log-carbs" class="form-control" placeholder="Carb (g)" aria-label="Carbs in grams">
+                    <input type="number" id="fit-log-fat" class="form-control" placeholder="Fat (g)" aria-label="Fat in grams">
                   </div>
                   <button id="btn-log-calories" class="btn btn-secondary" style="width: 100%;">Log Nutrition</button>
                 </div>
@@ -877,30 +881,30 @@
       <button id="ai-chat-mic" style="background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 0 10px;" title="Start Voice Recognition">
         <i class="fa-solid fa-microphone"></i>
       </button>
-      <input type="text" id="ai-chat-input" placeholder="Say 'Hey Sage' or type a command...">
-      <button id="ai-chat-send"><i class="fa-solid fa-paper-plane"></i></button>
+      <input type="text" id="ai-chat-input" placeholder="Say 'Hey Sage' or type a command..." aria-label="Message Sage AI">
+      <button id="ai-chat-send" aria-label="Send command"><i class="fa-solid fa-paper-plane"></i></button>
     </div>
   </div>
 
   <!-- Mobile Bottom Navigation -->
-  <nav class="bottom-nav" id="bottom-nav">
-    <div class="bottom-nav-item active" data-target="dashboard">
+  <nav class="bottom-nav" id="bottom-nav" aria-label="Mobile navigation">
+    <div class="bottom-nav-item active" data-target="dashboard" role="button" tabindex="0">
       <i class="fa-solid fa-chart-pie"></i>
       <span>Dash</span>
     </div>
-    <div class="bottom-nav-item" data-target="tasks">
+    <div class="bottom-nav-item" data-target="tasks" role="button" tabindex="0">
       <i class="fa-solid fa-list-check"></i>
       <span>Tasks</span>
     </div>
-    <div class="bottom-nav-item" data-target="expenses">
+    <div class="bottom-nav-item" data-target="expenses" role="button" tabindex="0">
       <i class="fa-solid fa-wallet"></i>
       <span>Expense</span>
     </div>
-    <div class="bottom-nav-item" data-target="fitness">
+    <div class="bottom-nav-item" data-target="fitness" role="button" tabindex="0">
       <i class="fa-solid fa-dumbbell"></i>
       <span>Sage</span>
     </div>
-    <div class="bottom-nav-item" id="btn-mobile-more">
+    <div class="bottom-nav-item" id="btn-mobile-more" role="button" tabindex="0">
       <i class="fa-solid fa-ellipsis"></i>
       <span>More</span>
     </div>
@@ -908,28 +912,28 @@
 
   <!-- Mobile More Menu Modal -->
   <div class="modal-overlay" id="mobile-more-modal">
-    <div class="modal-content" style="padding: 1.5rem; padding-bottom: 2rem;">
+    <div class="modal-content" role="dialog" aria-modal="true" aria-label="More workspace modules" style="padding: 1.5rem; padding-bottom: 2rem;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
         <h3 style="margin: 0;">More</h3>
-        <i class="fa-solid fa-times" id="btn-close-more" style="cursor: pointer; font-size: 1.2rem; color: var(--text-muted);"></i>
+        <button type="button" class="btn-icon-ghost" id="btn-close-more" aria-label="Close menu"><i class="fa-solid fa-times"></i></button>
       </div>
       <div class="mobile-more-grid">
-        <div class="mobile-more-item" data-target="pomodoro">
+        <div class="mobile-more-item" data-target="pomodoro" role="button" tabindex="0">
           <i class="fa-solid fa-clock"></i> Focus
         </div>
-        <div class="mobile-more-item" data-target="goals">
+        <div class="mobile-more-item" data-target="goals" role="button" tabindex="0">
           <i class="fa-solid fa-bullseye"></i> Goals
         </div>
-        <div class="mobile-more-item" data-target="habits">
+        <div class="mobile-more-item" data-target="habits" role="button" tabindex="0">
           <i class="fa-solid fa-calendar-check"></i> Habits
         </div>
-        <div class="mobile-more-item" data-target="notes">
+        <div class="mobile-more-item" data-target="notes" role="button" tabindex="0">
           <i class="fa-solid fa-sticky-note"></i> Notes
         </div>
-        <div class="mobile-more-item" data-target="settings">
+        <div class="mobile-more-item" data-target="settings" role="button" tabindex="0">
           <i class="fa-solid fa-gear"></i> Settings
         </div>
-        <div class="mobile-more-item text-danger" id="mobile-logout-btn" style="color: var(--danger-color);">
+        <div class="mobile-more-item text-danger" id="mobile-logout-btn" role="button" tabindex="0" style="color: var(--danger-color);">
           <i class="fa-solid fa-right-from-bracket"></i> Logout
         </div>
       </div>
