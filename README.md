@@ -1,100 +1,149 @@
-# Productive X 🚀
+# Productive-X
 
 > "One Workspace. Every Goal."
 
-Productive X is a complete, production-ready SaaS B.Tech project that serves as an all-in-one productivity platform. It combines multiple essential productivity tools into a single, beautifully designed, and highly interactive interface.
+Productive-X is an all-in-one productivity, personal finance, fitness, and voice-driven automation web application. It combines a Kanban task manager, habit streak tracker, goal milestones, expense/income ledger, Masonry notes, Pomodoro focus timer, AI fitness planner, and **Sage** — a multilingual AI voice assistant and workflow automation engine.
 
-## 🌟 Features
+Live App: **https://productive-x-theta.vercel.app/**
 
-- **AI Voice Assistant (Sage)**: Built-in voice assistant with wake-word activation ("Sage") for hands-free productivity. Add tasks, track habits, or manage goals using just your voice!
-- **Smart Task Manager (Kanban)**: Drag and drop tasks across To Do, In Progress, Review, and Completed columns.
-- **Expense Tracker**: Keep track of income, expenses, and current balance.
-- **Goal Tracker**: Define goals with deadlines and track percentage progress.
-- **Habit Tracker**: Build streaks and track daily habits.
-- **Notes**: Rich text notes with pinning and categorization.
-- **Pomodoro Timer**: Built-in customizable focus timer.
-- **Analytics Dashboard**: Visual charts for task completion and expense distribution using Chart.js.
-- **Dark Mode SaaS Theme**: Modern UI with Glassmorphism, CSS animations, and responsive layout.
-- **User Authentication**: Secure JWT-based auth with bcrypt password hashing.
+---
 
-## 🛠 Tech Stack
+## Features
 
-- **Frontend**: HTML5, CSS3, Vanilla JavaScript (ES6 Modules), Chart.js
-- **Backend**: Node.js, Express.js
-- **Database**: MongoDB (Mongoose ODM)
-- **Authentication**: JSON Web Tokens (JWT)
+- **Sage AI Voice Assistant & Kinetic Voice Dock**:
+  - Hands-free `"Hey Sage"` wake-word activation (Web Speech API) with word-boundary filtering, VAD silence detection, follow-up listening, and farewell/cancel detection.
+  - Distinct visual animations for **Listening** (sonar radar), **Thinking** (neural orbital constellation), and **Speaking** (11-bar harmonic equalizer).
+  - Powered by **Google Gemini** (`@google/genai`) with automatic model fallback and a deterministic local NLU fallback parser when offline/unconfigured.
+  - Supports compound commands (`"add high priority task ... and then start a 25 minute focus timer"`), task completion, habit check-ins, goal updates, note creation, expense logging, theme switching, and workspace briefings.
+- **Multilingual Neural Voice (TTS)**:
+  - Natural neural speech synthesis via Microsoft Edge TTS (`@andresaya/edge-tts`) with automatic script/language detection and selectable English, Hindi, Spanish, French, German, Arabic, Japanese, Korean, Chinese, and more.
+- **Sage Automations & Routines**:
+  - Create scheduled daily rules (`schedule`) or event-driven rules (`app_opened`, `task_completed`, `habit_checked_in`, `goal_reached`, `expense_added`, `pomodoro_completed`) via the **Sage** tab or by voice/chat.
+  - Execute actions automatically (`ADD_TASK`, `ADD_NOTE`, `ADD_EXPENSE`, `START_POMODORO`, `NOTIFY`) with one-click templates, run history, and enable/disable toggles.
+- **AI Fitness & Nutrition Coach**:
+  - Generates personalized 7-day workout splits and daily calorie/macro targets, supports conversational plan edits with Sage, daily workout/macro logging, and CSV history export.
+- **Analytics Dashboard**:
+  - Live productivity momentum gauge, interactive priority task check-off, milestone progress bumps, daily habit check-ins, and Chart.js doughnut visualizations.
+- **Smart Kanban Task Manager**:
+  - Drag-and-drop tasks (SortableJS) across `To Do`, `In Progress`, `Review`, and `Completed`, inline title editing, and mobile move controls.
+- **Expense & Income Tracker**:
+  - Log income and expenses, filter by `All Time` or `This Month`, view net balance, and inspect category breakdowns.
+- **Goals, Habits, Notes & Pomodoro**:
+  - Deadline-tracked goal milestones with progress sliders, 7-day habit history bars & streaks, color-coded pinnable Masonry notes, and a customizable Pomodoro timer with 24h session history.
+- **Secure Auth & Email Availability Verification**:
+  - Password + 6-digit OTP authentication with `bcryptjs`, JWT (`30d`), rate limiting, OTP attempt lockouts, resend cooldowns, disposable domain blocking, DNS MX verification, and best-effort SMTP mailbox checks.
+- **Theme & Workspace Data Management**:
+  - Dark & Light themes, real JSON workspace backup export (`GET /api/auth/export`), and full account deletion (`DELETE /api/auth/account`).
 
-## 📁 Folder Structure
+---
 
-```
-ProductiveX/
-├── client/                 # Frontend Static Files
+## Tech Stack
+
+- **Frontend**: HTML5, CSS3 (Glassmorphism, Light/Dark themes), Vanilla JS (ES6 Modules), Motion (`motion`), Chart.js, SortableJS, Masonry, Canvas Confetti
+- **Backend**: Node.js, Express 5, Mongoose 9
+- **Database**: MongoDB (MongoDB Atlas or local MongoDB)
+- **AI & Voice**: Google Gemini (`@google/genai`), Edge Neural TTS (`@andresaya/edge-tts`), Web Speech API
+- **Security & Email**: JWT (`jsonwebtoken`), `bcryptjs`, `helmet`, `express-rate-limit`, `cors`, `nodemailer`, custom Express 5-safe NoSQL key sanitizer & DNS/SMTP email validator
+
+---
+
+## Project Structure
+
+```text
+Productive-X/
+├── client/
 │   ├── css/
-│   │   ├── style.css       # Global styles & variables
-│   │   └── components.css  # Buttons, Cards, Glassmorphism
+│   │   ├── style.css              # Theme variables, dashboard, Sage chat & layout styles
+│   │   └── components.css         # Cards, buttons, modals, toasts & Sage Kinetic Voice Dock
 │   ├── js/
-│   │   ├── api.js          # API service with JWT injection
-│   │   ├── app.js          # Main SPA routing & dashboard logic
-│   │   ├── auth.js         # Login & Registration logic
-│   │   ├── components/     # UI utilities (Toasts)
-│   │   └── pages/          # Logic for each module (Tasks, Goals, etc.)
-│   ├── index.html          # Auth page
-│   └── app.html            # Main Dashboard SPA container
-├── server/                 # Backend REST API
-│   ├── config/
-│   │   └── db.js           # MongoDB connection setup
-│   ├── controllers/        # Route logic (CRUD operations)
-│   ├── middleware/
-│   │   └── auth.js         # JWT verification middleware
-│   ├── models/             # Mongoose Schemas (User, Task, Expense...)
-│   ├── routes/             # Express Routers
-│   ├── utils/              # Helper functions (Token generation)
-│   └── server.js           # App entry point
-├── .env                    # Environment variables
-├── package.json            # Dependencies
+│   │   ├── components/ui.js       # Toasts, modal prompts/alerts/confirms, escapeHtml
+│   │   ├── pages/
+│   │   │   ├── automations.js     # Sage automation rules UI & event/schedule runner
+│   │   │   ├── dashboard.js       # Dashboard KPIs, widgets & Chart.js doughnuts
+│   │   │   ├── expenses.js        # Expense & income tracker
+│   │   │   ├── fitness.js         # AI fitness plan, nutrition logging & CSV export
+│   │   │   ├── goals.js           # Goal milestones & progress tracking
+│   │   │   ├── habits.js          # Habit streaks & 7-day history
+│   │   │   ├── notes.js           # Pinnable Masonry notes
+│   │   │   ├── pomodoro.js        # Focus/break timer & 24h session log
+│   │   │   └── tasks.js           # SortableJS Kanban board
+│   │   ├── ai.js                  # Sage voice/text client, VAD, TTS playback & action runner
+│   │   ├── animations.js          # MotionKit spring/stagger/confetti helpers
+│   │   ├── api.js                 # Fetch API wrapper with JWT injection
+│   │   ├── app.js                 # SPA navigation, theme/settings sync & startup
+│   │   ├── auth.js                # Login, registration & OTP verification UI logic
+│   │   └── wakeword.js            # Word-boundary "Hey Sage" & cancel/farewell detection
+│   ├── index.html                 # Authentication landing page
+│   ├── app.html                   # Main workspace SPA
+│   └── sound_test.html            # Wake-word audio feedback test page
+├── server/
+│   ├── config/db.js               # Cached MongoDB connection helper
+│   ├── controllers/               # Auth, AI, Automations, Dashboard, Tasks, Expenses, Goals, Habits, Notes, Fitness, Settings
+│   ├── middleware/auth.js         # JWT Bearer authentication middleware
+│   ├── models/                    # Mongoose schemas (User, Otp, Task, Expense, Goal, Habit, Note, Fitness, Automation, Settings, Notification)
+│   ├── routes/                    # Express API routers (/api/*)
+│   ├── tests/                     # Node built-in test runner suites (node --test)
+│   ├── utils/
+│   │   ├── emailValidator.js      # Email syntax, disposable blocklist, DNS MX & SMTP RCPT probe
+│   │   ├── gemini.js              # Gemini client & model fallback config
+│   │   ├── generateToken.js       # JWT token generator
+│   │   └── tts.js                 # EdgeTTS neural voice selection & MP3 synthesis
+│   └── server.js                  # Express app entry point & static hosting
+├── package.json
+├── vercel.json                    # Vercel Node + static deployment routing
 └── README.md
 ```
 
-## ⚙️ Setup & Installation
+---
+
+## Setup & Local Development
 
 ### 1. Prerequisites
-- Node.js (v14 or higher)
-- MongoDB account (Atlas Free Tier) or Local MongoDB instance
+- Node.js (v18+ recommended; tested on Node v24)
+- MongoDB Atlas URI or local MongoDB instance
 
-### 2. Clone/Setup Directory
-Navigate to the `ProductiveX` directory where this project is located.
-
-### 3. Install Dependencies
+### 2. Install Dependencies
 ```bash
 npm install
 ```
 
-### 4. Run the Application
-Start the Node.js server (which also serves the frontend static files):
-```bash
-node server/server.js
+### 3. Configure Environment Variables
+Create a `.env` file in the project root:
+
+```env
+PORT=5000
+NODE_ENV=development
+MONGO_URI=your_mongodb_connection_string
+JWT_SECRET=your_jwt_secret
+
+# AI (Gemini)
+GEMINI_API_KEY=your_gemini_api_key
+# Optional override (defaults to gemini-3.1-flash-lite with fallbacks)
+GEMINI_MODEL=gemini-3.1-flash-lite
+
+# Email OTP Delivery (Gmail App Password)
+EMAIL_USER=your_gmail_address@gmail.com
+EMAIL_PASS=your_gmail_app_password
 ```
-*Alternatively, you can install `nodemon` globally (`npm i -g nodemon`) and run `nodemon server/server.js` for auto-reloading during development.*
 
-The application will be available at: **https://productive-x-theta.vercel.app/**
+### 4. Run Locally & Run Tests
+Start the server (serves both `/api/*` and `client/` static files):
+```bash
+npm start
+```
+Then open `http://localhost:5000`.
 
-## 🚀 Deployment Guide
+Run the test suite:
+```bash
+npm test
+```
 
-### Backend (vercel)
-1. Push this repository to GitHub.
-2. Go to [vercel](https://productive-x-theta.vercel.app/index.html), create a new **Web Service**.
-3. Connect your repository.
-4. Set Build Command to `npm install` and Start Command to `node server/server.js`.
-5. Add your Environment Variables (`MONGO_URI`, `JWT_SECRET`, etc.) in the Render dashboard.
+---
 
-### Frontend (Vercel)
-*Note: Our setup serves the frontend directly from the Express backend, so deploying the backend to Render deploys the whole app. However, if you want to deploy the frontend separately on Vercel:*
-1. Create a Vercel project and point it to the `client/` folder.
-2. Update the `API_URL` inside `client/js/api.js` to point to your live Render backend URL instead of relative `/api`.
+## Deployment (Vercel)
 
-### Database (MongoDB Atlas)
-1. Create a free cluster on MongoDB Atlas.
-2. Create a database user and whitelist your IP address (or `0.0.0.0/0` for Render).
-3. Get the connection string and paste it in the `.env` file or Render dashboard.
+The repository includes [vercel.json](vercel.json), which deploys `server/server.js` via `@vercel/node` for `/api/(.*)` and serves `client/**` via `@vercel/static`.
 
-
+1. Push the repository to GitHub and import it into Vercel.
+2. Add the environment variables (`MONGO_URI`, `JWT_SECRET`, `GEMINI_API_KEY`, `EMAIL_USER`, `EMAIL_PASS`, and optionally `GEMINI_MODEL`) in **Project Settings -> Environment Variables**.
+3. Deploy — Vercel routes `/api/*` to the Express serverless function and serves the frontend from `client/`.
