@@ -1,17 +1,54 @@
 const Fitness = require('../models/Fitness');
 const { GEMINI_MODELS, getGeminiClient, parseGeminiJson } = require('../utils/gemini');
 
+function getCalendarDayKey(date, tzOffsetMinutes) {
+  const d = new Date(date);
+  if (typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)) {
+    const shifted = new Date(d.getTime() - tzOffsetMinutes * 60 * 1000);
+    return `${shifted.getUTCFullYear()}-${shifted.getUTCMonth()}-${shifted.getUTCDate()}`;
+  }
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+async function generateWithFallbackModels(ai, paramsBuilder, timeoutMs = 6500) {
+  for (const modelName of GEMINI_MODELS.slice(0, 2)) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        ...paramsBuilder(),
+        config: {
+          ...paramsBuilder().config,
+          abortSignal: ac.signal
+        }
+      });
+      clearTimeout(timer);
+      return parseGeminiJson(response.text);
+    } catch (err) {
+      clearTimeout(timer);
+      console.error(`Fitness Gemini Error (${modelName}):`, err.message);
+    }
+  }
+  return null;
+}
+
 // @desc    Get fitness profile and plan
-// @route   GET /api/fitness
+// @route   GET /api/fitness/profile
 // @access  Private
 const getFitnessData = async (req, res) => {
   try {
-    let fitnessData = await Fitness.findOne({ user: req.user._id });
-    if (!fitnessData) {
-      fitnessData = await Fitness.create({ user: req.user._id, profile: {}, logs: [] });
-    }
+    const fitnessData = await Fitness.findOneAndUpdate(
+      { user: req.user._id },
+      { $setOnInsert: { user: req.user._id, profile: {}, logs: [] } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
     res.status(200).json({ success: true, data: fitnessData });
   } catch (error) {
+    if (error.code === 11000) {
+      const existing = await Fitness.findOne({ user: req.user._id });
+      if (existing) return res.status(200).json({ success: true, data: existing });
+    }
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -21,19 +58,36 @@ const getFitnessData = async (req, res) => {
 // @access  Private
 const updateProfile = async (req, res) => {
   try {
-    const { weight, height, goal, fitnessLevel, environment, equipment } = req.body;
-    
+    const body = req.body || {};
+    const profileFields = ['weight', 'height', 'goal', 'fitnessLevel', 'environment', 'equipment'];
+
     let fitnessData = await Fitness.findOne({ user: req.user._id });
     if (!fitnessData) {
-      fitnessData = new Fitness({ user: req.user._id });
+      fitnessData = new Fitness({ user: req.user._id, profile: {}, logs: [] });
     }
-    
-    fitnessData.profile = { weight, height, goal, fitnessLevel, environment, equipment };
+
+    const nextProfile = { ...(fitnessData.profile?.toObject ? fitnessData.profile.toObject() : fitnessData.profile || {}) };
+    for (const key of profileFields) {
+      if (body[key] !== undefined) {
+        if (key === 'weight' || key === 'height') {
+          const num = Number(body[key]);
+          if (!Number.isFinite(num)) {
+            return res.status(400).json({ success: false, message: `${key} must be a valid number` });
+          }
+          nextProfile[key] = num;
+        } else {
+          nextProfile[key] = body[key];
+        }
+      }
+    }
+
+    fitnessData.profile = nextProfile;
     await fitnessData.save();
-    
+
     res.status(200).json({ success: true, data: fitnessData });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -86,13 +140,13 @@ const generatePlan = async (req, res) => {
           ]
         }`;
 
-        const response = await ai.models.generateContent({
-          model: GEMINI_MODELS[0],
+        const parsed = await generateWithFallbackModels(ai, () => ({
           contents: prompt,
           config: { responseMimeType: 'application/json' }
-        });
-
-        aiResponseJSON = parseGeminiJson(response.text);
+        }));
+        if (parsed && Array.isArray(parsed.workoutPlan) && parsed.workoutPlan.length > 0 && parsed.nutrition) {
+          aiResponseJSON = parsed;
+        }
       } catch (geminiError) {
         console.error('Gemini API Error, falling back to mock:', geminiError.message);
         aiResponseJSON = null; // trigger fallback below
@@ -146,48 +200,52 @@ const generatePlan = async (req, res) => {
 // @access  Private
 const logProgress = async (req, res) => {
   try {
-    const { completedWorkout, caloriesConsumed, notes } = req.body;
-    
-    let fitnessData = await Fitness.findOne({ user: req.user._id });
+    const body = req.body || {};
+    const { completedWorkout, caloriesConsumed, proteinConsumed, carbsConsumed, fatConsumed, notes, tzOffset } = body;
+
+    const numericInputs = { caloriesConsumed, proteinConsumed, carbsConsumed, fatConsumed };
+    for (const [k, v] of Object.entries(numericInputs)) {
+      if (v !== undefined && (!Number.isFinite(Number(v)) || Number(v) < 0)) {
+        return res.status(400).json({ success: false, message: `${k} must be a non-negative number` });
+      }
+    }
+
+    const fitnessData = await Fitness.findOne({ user: req.user._id });
     if (!fitnessData) {
       return res.status(404).json({ success: false, message: 'Fitness data not found' });
     }
 
-    // Check if log exists for today
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    
-    const existingLogIndex = fitnessData.logs.findIndex(log => {
-      const logDate = new Date(log.date);
-      logDate.setHours(0,0,0,0);
-      return logDate.getTime() === today.getTime();
-    });
+    const parsedOffset = Number.isFinite(Number(tzOffset)) ? Number(tzOffset) : null;
+    const todayKey = getCalendarDayKey(new Date(), parsedOffset);
+
+    const existingLogIndex = fitnessData.logs.findIndex(log => getCalendarDayKey(log.date, parsedOffset) === todayKey);
 
     if (existingLogIndex >= 0) {
       // Update today's log
-      if (completedWorkout !== undefined) fitnessData.logs[existingLogIndex].completedWorkout = completedWorkout;
-      if (caloriesConsumed !== undefined) fitnessData.logs[existingLogIndex].caloriesConsumed = caloriesConsumed;
-      if (req.body.proteinConsumed !== undefined) fitnessData.logs[existingLogIndex].proteinConsumed = req.body.proteinConsumed;
-      if (req.body.carbsConsumed !== undefined) fitnessData.logs[existingLogIndex].carbsConsumed = req.body.carbsConsumed;
-      if (req.body.fatConsumed !== undefined) fitnessData.logs[existingLogIndex].fatConsumed = req.body.fatConsumed;
-      if (notes) fitnessData.logs[existingLogIndex].notes = notes;
+      if (completedWorkout !== undefined) fitnessData.logs[existingLogIndex].completedWorkout = Boolean(completedWorkout);
+      if (caloriesConsumed !== undefined) fitnessData.logs[existingLogIndex].caloriesConsumed = Number(caloriesConsumed);
+      if (proteinConsumed !== undefined) fitnessData.logs[existingLogIndex].proteinConsumed = Number(proteinConsumed);
+      if (carbsConsumed !== undefined) fitnessData.logs[existingLogIndex].carbsConsumed = Number(carbsConsumed);
+      if (fatConsumed !== undefined) fitnessData.logs[existingLogIndex].fatConsumed = Number(fatConsumed);
+      if (notes !== undefined) fitnessData.logs[existingLogIndex].notes = String(notes);
     } else {
       // Create new log
       fitnessData.logs.push({
         date: new Date(),
-        completedWorkout,
-        caloriesConsumed,
-        proteinConsumed: req.body.proteinConsumed,
-        carbsConsumed: req.body.carbsConsumed,
-        fatConsumed: req.body.fatConsumed,
-        notes
+        completedWorkout: Boolean(completedWorkout),
+        caloriesConsumed: caloriesConsumed !== undefined ? Number(caloriesConsumed) : undefined,
+        proteinConsumed: proteinConsumed !== undefined ? Number(proteinConsumed) : undefined,
+        carbsConsumed: carbsConsumed !== undefined ? Number(carbsConsumed) : undefined,
+        fatConsumed: fatConsumed !== undefined ? Number(fatConsumed) : undefined,
+        notes: notes !== undefined ? String(notes) : undefined
       });
     }
 
     await fitnessData.save();
     res.status(200).json({ success: true, data: fitnessData });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 
@@ -196,7 +254,7 @@ const logProgress = async (req, res) => {
 // @access  Private
 const editPlan = async (req, res) => {
   try {
-    const { prompt: userPrompt } = req.body;
+    const { prompt: userPrompt } = req.body || {};
     const fitnessData = await Fitness.findOne({ user: req.user._id });
     
     if (!fitnessData || !Array.isArray(fitnessData.plan?.workoutPlan)) {
@@ -246,24 +304,23 @@ const editPlan = async (req, res) => {
           If you did NOT update the plan, set "planUpdated" to false, and "newPlan" to null.
           If you DID update the plan, set "planUpdated" to true, and provide the ENTIRE 7-day plan in "newPlan", including the nutrition.`;
 
-      const contents = fitnessData.chatHistory.map((msg) => ({
+      const rawContents = fitnessData.chatHistory.map((msg) => ({
         role: msg.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: msg.content }]
       }));
+      // Gemini multi-turn conversations must begin with a user role
+      const firstUserIdx = rawContents.findIndex(m => m.role === 'user');
+      const contents = firstUserIdx >= 0 ? rawContents.slice(firstUserIdx) : rawContents;
 
-      try {
-        const response = await ai.models.generateContent({
-          model: GEMINI_MODELS[0],
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json'
-          }
-        });
+      responseJSON = await generateWithFallbackModels(ai, () => ({
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json'
+        }
+      }));
 
-        responseJSON = parseGeminiJson(response.text);
-      } catch (aiError) {
-        console.error('Gemini API Error during edit, falling back to mock:', aiError.message);
+      if (!responseJSON || typeof responseJSON !== 'object' || Array.isArray(responseJSON)) {
         responseJSON = {
           message: "I am currently running in offline mock mode, but I have simulated an update to your plan! (Days reversed).",
           planUpdated: true,
@@ -276,7 +333,7 @@ const editPlan = async (req, res) => {
     }
 
     // Add AI response to history
-    fitnessData.chatHistory.push({ role: 'assistant', content: responseJSON.message || 'Plan updated.' });
+    fitnessData.chatHistory.push({ role: 'assistant', content: responseJSON?.message || 'Plan updated.' });
 
     // Update plan if AI changed it
     if (responseJSON.planUpdated && responseJSON.newPlan && Array.isArray(responseJSON.newPlan.workoutPlan)) {

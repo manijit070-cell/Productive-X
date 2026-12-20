@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { showToast, customConfirm } from './components/ui.js';
 import { initPomodoro } from './pages/pomodoro.js';
-import { initFitness } from './pages/fitness.js';
+import { initFitness, exportFitnessHistory } from './pages/fitness.js';
 import { initAutomations, startAutomationScheduler } from './pages/automations.js';
 import { initAI } from './ai.js';
 import { MotionKit } from './animations.js';
@@ -88,9 +88,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         modulePromises.set(target, promise.then(() => {
           loadedModules.add(target);
+        }).catch((err) => {
+          modulePromises.delete(target);
+          throw err;
         }));
       }
       await modulePromises.get(target);
+    } else if (target === 'notes') {
+      window.dispatchEvent(new Event('notes_visible'));
     }
   };
 
@@ -250,6 +255,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   initAI();
   startAutomationScheduler();
   window.addEventListener('ai_refresh_dashboard', loadDashboard);
+
+  const exportFitnessBtn = document.getElementById('btn-export-fitness');
+  if (exportFitnessBtn) {
+    exportFitnessBtn.onclick = exportFitnessHistory;
+  }
 });
 
 async function loadDashboard() {

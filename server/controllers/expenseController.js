@@ -1,10 +1,11 @@
 const Expense = require('../models/Expense');
 
 function pickExpenseFields(body) {
+  const safeBody = body && typeof body === 'object' ? body : {};
   const allowed = ['type', 'amount', 'category', 'description', 'date'];
   const fields = {};
   for (const key of allowed) {
-    if (body[key] !== undefined) fields[key] = body[key];
+    if (safeBody[key] !== undefined) fields[key] = safeBody[key];
   }
   return fields;
 }
@@ -22,8 +23,14 @@ exports.createExpense = async (req, res) => {
   try {
     const fields = pickExpenseFields(req.body);
     const amount = Number(fields.amount);
-    if (isNaN(amount) || amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0) {
       return res.status(400).json({ success: false, message: 'Amount must be a positive number' });
+    }
+    if (typeof fields.category === 'string') {
+      fields.category = fields.category.trim();
+    }
+    if (!fields.category) {
+      return res.status(400).json({ success: false, message: 'Please add a category' });
     }
     fields.amount = amount;
     fields.user = req.user._id;
@@ -46,10 +53,16 @@ exports.updateExpense = async (req, res) => {
     const updates = pickExpenseFields(req.body);
     if (updates.amount !== undefined) {
       const amount = Number(updates.amount);
-      if (isNaN(amount) || amount <= 0) {
+      if (!Number.isFinite(amount) || amount <= 0) {
         return res.status(400).json({ success: false, message: 'Amount must be a positive number' });
       }
       updates.amount = amount;
+    }
+    if (updates.category !== undefined) {
+      updates.category = String(updates.category || '').trim();
+      if (!updates.category) {
+        return res.status(400).json({ success: false, message: 'Please add a category' });
+      }
     }
     expense = await Expense.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     res.json({ success: true, data: expense });

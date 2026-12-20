@@ -1,10 +1,11 @@
 const Note = require('../models/Note');
 
 function pickNoteFields(body) {
+  const safeBody = body && typeof body === 'object' ? body : {};
   const allowed = ['title', 'content', 'isPinned', 'colorLabel', 'category'];
   const fields = {};
   for (const key of allowed) {
-    if (body[key] !== undefined) fields[key] = body[key];
+    if (safeBody[key] !== undefined) fields[key] = safeBody[key];
   }
   return fields;
 }

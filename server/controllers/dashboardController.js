@@ -6,12 +6,14 @@ const Habit = require('../models/Habit');
 exports.getDashboardSummary = async (req, res) => {
   try {
     const userId = req.user._id;
+    const rawOffset = Number(req.query?.tzOffset);
+    const tzOffsetMs = Number.isFinite(rawOffset) ? rawOffset * 60 * 1000 : 0;
 
-    // Get today's start and end date
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    // Shift into caller's local timezone when tzOffset is provided (getTimezoneOffset convention)
+    const nowShifted = new Date(Date.now() - tzOffsetMs);
+    const startShifted = new Date(Date.UTC(nowShifted.getUTCFullYear(), nowShifted.getUTCMonth(), nowShifted.getUTCDate()));
+    const today = new Date(startShifted.getTime() + tzOffsetMs);
+    const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 
     // Tasks summary
     const todayTasks = await Task.find({ user: userId, dueDate: { $gte: today, $lt: tomorrow } });
@@ -26,8 +28,8 @@ exports.getDashboardSummary = async (req, res) => {
       else totalExpense += exp.amount;
     });
 
-    // Goals progress
-    const activeGoals = await Goal.find({ user: userId, completed: false }).sort({ deadline: 1 }).limit(3);
+    // Goals progress (fetch all active goals so KPI count and avg progress stay exact)
+    const activeGoals = await Goal.find({ user: userId, completed: false }).sort({ deadline: 1 });
 
     // Habits streak
     const habits = await Habit.find({ user: userId });

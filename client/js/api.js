@@ -78,7 +78,7 @@ class ApiService {
   }
 
   // Dashboard
-  getDashboardSummary() { return this.request('/dashboard/summary'); }
+  getDashboardSummary() { return this.request(`/dashboard/summary?tzOffset=${new Date().getTimezoneOffset()}`); }
 
   // Tasks
   getTasks() { return this.request('/tasks'); }
@@ -114,12 +114,12 @@ class ApiService {
   getFitnessProfile() { return this.request('/fitness/profile'); }
   saveFitnessProfile(data) { return this.request('/fitness/profile', 'POST', data); }
   generateFitnessPlan() { return this.request('/fitness/generate', 'POST'); }
-  logFitnessData(data) { return this.request('/fitness/log', 'POST', data); }
+  logFitnessData(data) { return this.request('/fitness/log', 'POST', { ...data, tzOffset: new Date().getTimezoneOffset() }); }
   editFitnessPlan(prompt) { return this.request('/fitness/edit', 'POST', { prompt }); }
 
   // Global AI
   sendAiCommand(command, history = [], extra = {}) {
-    return this.request('/ai/command', 'POST', { command, history, ...extra });
+    return this.request('/ai/command', 'POST', { command, history, tzOffset: new Date().getTimezoneOffset(), ...extra });
   }
   getAiVoices() {
     return this.request('/ai/voices', 'GET');
@@ -142,7 +142,13 @@ class ApiService {
   updateAutomation(id, data) { return this.request(`/automations/${id}`, 'PUT', data); }
   deleteAutomation(id) { return this.request(`/automations/${id}`, 'DELETE'); }
   runAutomation(id) { return this.request(`/automations/${id}/run`, 'POST'); }
-  triggerAutomations(eventType, eventData = {}) { return this.request('/automations/trigger', 'POST', { eventType, eventData }); }
+  triggerAutomations(eventType, eventData = {}) {
+    return this.request('/automations/trigger', 'POST', {
+      eventType,
+      eventData,
+      tzOffset: new Date().getTimezoneOffset()
+    });
+  }
 
   // Settings
   getSettings() { return this.request('/settings'); }

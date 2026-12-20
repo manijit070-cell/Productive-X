@@ -119,6 +119,9 @@ async function synthesizeSpeechBuffer(text, { language = '', voice = '' } = {}) 
     try {
       const tts = new EdgeTTS();
       const result = await tts.generate(cleanText, candidateVoice, { timeout: 6000 });
+      if (!result?.audio || result.audio.length === 0) {
+        throw new Error('TTS returned empty audio buffer');
+      }
       return {
         buffer: Buffer.from(result.audio),
         voice: candidateVoice,

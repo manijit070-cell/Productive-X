@@ -1,10 +1,15 @@
 const Habit = require('../models/Habit');
 
 function pickHabitFields(body) {
+  const safeBody = body && typeof body === 'object' ? body : {};
   const allowed = ['name', 'streak', 'tracking'];
   const fields = {};
   for (const key of allowed) {
-    if (body[key] !== undefined) fields[key] = body[key];
+    if (safeBody[key] !== undefined) fields[key] = safeBody[key];
+  }
+  if (fields.streak !== undefined) {
+    const parsedStreak = Number(fields.streak);
+    fields.streak = Number.isFinite(parsedStreak) ? Math.max(0, Math.floor(parsedStreak)) : 0;
   }
   return fields;
 }

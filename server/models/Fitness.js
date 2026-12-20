@@ -5,11 +5,11 @@ const fitnessSchema = mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     required: true,
     ref: 'User',
-    index: true
+    unique: true
   },
   profile: {
-    weight: { type: Number },
-    height: { type: Number },
+    weight: { type: Number, min: 10, max: 500 },
+    height: { type: Number, min: 40, max: 300 },
     goal: { type: String, enum: ['Lose Weight', 'Build Muscle', 'Get Fit', 'Maintain'] },
     fitnessLevel: { type: String, enum: ['Beginner', 'Intermediate', 'Advanced'] },
     environment: { type: String, enum: ['Home', 'Gym', 'Outdoors'] },
@@ -28,11 +28,11 @@ const fitnessSchema = mongoose.Schema({
   logs: [{
     date: { type: Date, default: Date.now },
     completedWorkout: { type: Boolean, default: false },
-    caloriesConsumed: { type: Number },
-    proteinConsumed: { type: Number },
-    carbsConsumed: { type: Number },
-    fatConsumed: { type: Number },
-    notes: { type: String }
+    caloriesConsumed: { type: Number, min: 0, max: 20000 },
+    proteinConsumed: { type: Number, min: 0, max: 2000 },
+    carbsConsumed: { type: Number, min: 0, max: 3000 },
+    fatConsumed: { type: Number, min: 0, max: 1000 },
+    notes: { type: String, maxlength: 1000 }
   }]
 }, {
   timestamps: true

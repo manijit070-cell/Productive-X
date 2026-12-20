@@ -125,12 +125,14 @@ async function loadGoals() {
         const compBtn = div.querySelector('.btn-complete');
         if (compBtn) {
           compBtn.onclick = async () => {
+            compBtn.disabled = true;
             try {
               triggerGoalConfetti();
               await api.updateGoal(goal._id, { progress: 100, completed: true });
               triggerAutomationEvent('goal_reached', { title: goal.title });
               loadGoals();
             } catch (err) {
+              compBtn.disabled = false;
               showToast(err.message || 'Failed to complete goal', 'error');
             }
           };

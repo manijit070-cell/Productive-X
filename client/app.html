@@ -6,7 +6,7 @@
   <title>Productive X - Workspace</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   
   <!-- Framer Motion Engine for Web & UI Libraries -->
@@ -20,9 +20,6 @@
   <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
   <script src="https://unpkg.com/masonry-layout@4/dist/masonry.pkgd.min.js"></script>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css?v=6">
   <link rel="stylesheet" href="css/components.css?v=6">
   <style>
@@ -633,7 +630,10 @@
                 <option value="Full Gym">Full Gym</option>
               </select>
             </div>
-            <button id="btn-generate-plan" class="btn btn-primary" style="width: 100%;"><i class="fa-solid fa-wand-magic-sparkles"></i> Generate AI Plan</button>
+            <div class="flex gap-2" style="width: 100%;">
+              <button type="button" id="btn-cancel-profile-edit" class="btn btn-secondary" style="display: none; flex: 1;">Cancel</button>
+              <button id="btn-generate-plan" class="btn btn-primary" style="flex: 2;"><i class="fa-solid fa-wand-magic-sparkles"></i> Generate AI Plan</button>
+            </div>
             <div id="fitness-loading" style="display: none; text-align: center; margin-top: 1rem; color: var(--primary-color);">
               <i class="fa-solid fa-spinner fa-spin"></i> AI is crafting your perfect plan...
             </div>

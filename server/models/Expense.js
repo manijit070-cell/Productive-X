@@ -14,11 +14,14 @@ const ExpenseSchema = new mongoose.Schema({
   },
   amount: {
     type: Number,
-    required: [true, 'Please add a positive number']
+    required: [true, 'Please add a positive number'],
+    min: [0.01, 'Amount must be greater than zero']
   },
   category: {
     type: String,
-    required: [true, 'Please add a category']
+    required: [true, 'Please add a category'],
+    trim: true,
+    maxlength: [80, 'Category cannot be more than 80 characters']
   },
   description: {
     type: String

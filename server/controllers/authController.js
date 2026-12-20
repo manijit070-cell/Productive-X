@@ -12,17 +12,25 @@ const Settings = require('../models/Settings');
 const Notification = require('../models/Notification');
 const Automation = require('../models/Automation');
 const generateToken = require('../utils/generateToken');
-const { normalizeEmail, validateEmailDeliverability } = require('../utils/emailValidator');
+const { normalizeEmail, isValidEmailSyntax, validateEmailDeliverability } = require('../utils/emailValidator');
 
 const OTP_COOLDOWN_MS = 30 * 1000;
+const OTP_EXPIRY_MS = 5 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
+
+function safeOtpMatch(expected, actual) {
+  const a = Buffer.from(String(expected || ''), 'utf8');
+  const b = Buffer.from(String(actual || ''), 'utf8');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 // @desc    Register new user
 // @route   POST /api/auth/register
 // @access  Public
 exports.registerUser = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password } = req.body || {};
     const trimmedName = typeof name === 'string' ? name.trim() : '';
 
     if (!trimmedName || !email || !password) {
@@ -59,6 +67,9 @@ exports.registerUser = async (req, res) => {
       token: generateToken(user._id)
     });
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({ success: false, message: 'User already exists' });
+    }
     if (error.name === 'ValidationError') {
       const messages = Object.values(error.errors).map(val => val.message);
       return res.status(400).json({ success: false, message: messages.join(', ') });
@@ -72,7 +83,7 @@ exports.registerUser = async (req, res) => {
 // @access  Public
 exports.loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
     const normalizedEmail = normalizeEmail(email);
 
     if (!normalizedEmail || typeof password !== 'string' || !password) {
@@ -125,21 +136,29 @@ exports.getUserProfile = async (req, res) => {
 // @route   POST /api/auth/send-otp
 // @access  Public
 exports.sendOtp = async (req, res) => {
+  let createdOtpEmail = null;
+  let createdOtpPurpose = null;
   try {
-    const { email, purpose, mode } = req.body;
+    const { email, purpose, mode } = req.body || {};
     const otpPurpose = String(purpose || mode || 'login').toLowerCase();
 
     if (otpPurpose !== 'login' && otpPurpose !== 'register') {
       return res.status(400).json({ success: false, message: 'Invalid OTP purpose' });
     }
 
-    // Verify email format, non-disposable domain, DNS MX records, and SMTP mailbox availability
-    const emailCheck = await validateEmailDeliverability(email);
-    if (!emailCheck.valid) {
-      return res.status(400).json({ success: false, message: emailCheck.message });
+    let normalizedEmail = normalizeEmail(email);
+    if (!isValidEmailSyntax(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
     }
 
-    const normalizedEmail = emailCheck.email;
+    if (otpPurpose === 'register') {
+      // Verify email format, non-disposable domain, DNS MX records, and SMTP mailbox availability
+      const emailCheck = await validateEmailDeliverability(email);
+      if (!emailCheck.valid) {
+        return res.status(400).json({ success: false, message: emailCheck.message });
+      }
+      normalizedEmail = emailCheck.email;
+    }
 
     // Enforce account availability per flow so random unregistered emails cannot trigger login OTP
     const existingUser = await User.findOne({ email: normalizedEmail });
@@ -159,7 +178,7 @@ exports.sendOtp = async (req, res) => {
     }
 
     // Enforce per-email resend cooldown
-    const recentOtp = await Otp.findOne({ email: normalizedEmail }).sort({ _id: -1 });
+    const recentOtp = await Otp.findOne({ email: normalizedEmail, purpose: otpPurpose }).sort({ _id: -1 });
     if (recentOtp && recentOtp.createdAt) {
       const elapsed = Date.now() - new Date(recentOtp.createdAt).getTime();
       if (elapsed < OTP_COOLDOWN_MS) {
@@ -174,8 +193,10 @@ exports.sendOtp = async (req, res) => {
     // Generate cryptographically secure 6-digit OTP
     const otpCode = crypto.randomInt(100000, 1000000).toString();
 
-    await Otp.deleteMany({ email: normalizedEmail });
+    await Otp.deleteMany({ email: normalizedEmail, purpose: otpPurpose });
     await Otp.create({ email: normalizedEmail, otp: otpCode, purpose: otpPurpose });
+    createdOtpEmail = normalizedEmail;
+    createdOtpPurpose = otpPurpose;
 
     if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
       const transporter = nodemailer.createTransport({
@@ -194,14 +215,16 @@ exports.sendOtp = async (req, res) => {
       });
 
       if (info && Array.isArray(info.rejected) && info.rejected.length > 0) {
-        await Otp.deleteMany({ email: normalizedEmail });
+        await Otp.deleteMany({ email: normalizedEmail, purpose: otpPurpose });
+        createdOtpEmail = null;
         return res.status(400).json({
           success: false,
           message: 'This email address is unavailable or rejected delivery.'
         });
       }
     } else if (process.env.NODE_ENV === 'production') {
-      await Otp.deleteMany({ email: normalizedEmail });
+      await Otp.deleteMany({ email: normalizedEmail, purpose: otpPurpose });
+      createdOtpEmail = null;
       return res.status(503).json({
         success: false,
         message: 'Email delivery service is not configured.'
@@ -214,6 +237,9 @@ exports.sendOtp = async (req, res) => {
 
     res.status(200).json({ success: true, message: 'OTP sent to email' });
   } catch (error) {
+    if (createdOtpEmail) {
+      await Otp.deleteMany({ email: createdOtpEmail, purpose: createdOtpPurpose }).catch(() => {});
+    }
     console.error('Send OTP Error:', error);
     res.status(500).json({ success: false, message: 'Error sending OTP' });
   }
@@ -224,31 +250,49 @@ exports.sendOtp = async (req, res) => {
 // @access  Public
 exports.verifyOtp = async (req, res) => {
   try {
-    const { email, otp, name, password } = req.body;
+    const { email, otp, name, password, purpose } = req.body || {};
     const normalizedEmail = normalizeEmail(email);
     const trimmedOtp = typeof otp === 'string' || typeof otp === 'number' ? String(otp).trim() : '';
+    const requestedPurpose = purpose ? String(purpose).toLowerCase() : null;
 
     if (!normalizedEmail || !trimmedOtp) {
       return res.status(400).json({ success: false, message: 'Please provide email and OTP' });
     }
 
     // Sort by _id descending to get the most recently created OTP
-    const otpRecord = await Otp.findOne({ email: normalizedEmail }).sort({ _id: -1 });
+    const otpQuery = requestedPurpose ? { email: normalizedEmail, purpose: requestedPurpose } : { email: normalizedEmail };
+    const otpRecord = await Otp.findOne(otpQuery).sort({ _id: -1 });
 
     if (!otpRecord) {
       return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
     }
 
-    if (otpRecord.otp !== trimmedOtp) {
-      otpRecord.attempts = (otpRecord.attempts || 0) + 1;
-      if (otpRecord.attempts >= MAX_OTP_ATTEMPTS) {
-        await Otp.deleteMany({ email: normalizedEmail });
+    // Enforce explicit 5-minute TTL independent of MongoDB's background TTL sweep interval
+    if (otpRecord.createdAt && (Date.now() - new Date(otpRecord.createdAt).getTime() > OTP_EXPIRY_MS)) {
+      await Otp.deleteMany({ email: normalizedEmail, purpose: otpRecord.purpose });
+      return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
+    }
+
+    if (!safeOtpMatch(otpRecord.otp, trimmedOtp)) {
+      let attempts = (otpRecord.attempts || 0) + 1;
+      if (typeof Otp.findOneAndUpdate === 'function') {
+        const updated = await Otp.findOneAndUpdate(
+          { _id: otpRecord._id },
+          { $inc: { attempts: 1 } },
+          { new: true }
+        );
+        attempts = updated ? updated.attempts : attempts;
+      } else {
+        otpRecord.attempts = attempts;
+        await otpRecord.save();
+      }
+      if (attempts >= MAX_OTP_ATTEMPTS) {
+        await Otp.deleteMany({ email: normalizedEmail, purpose: otpRecord.purpose });
         return res.status(429).json({
           success: false,
           message: 'Too many invalid OTP attempts. Please request a new code.'
         });
       }
-      await otpRecord.save();
       return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
     }
 
@@ -256,7 +300,7 @@ exports.verifyOtp = async (req, res) => {
 
     if (otpRecord.purpose === 'login') {
       if (!user) {
-        await Otp.deleteMany({ email: normalizedEmail });
+        await Otp.deleteMany({ email: normalizedEmail, purpose: otpRecord.purpose });
         return res.status(404).json({
           success: false,
           message: 'No account found with this email. Please register first.'
@@ -265,7 +309,7 @@ exports.verifyOtp = async (req, res) => {
     } else {
       // purpose === 'register'
       if (user) {
-        await Otp.deleteMany({ email: normalizedEmail });
+        await Otp.deleteMany({ email: normalizedEmail, purpose: otpRecord.purpose });
         return res.status(400).json({
           success: false,
           message: 'An account with this email already exists. Please login instead.'
@@ -290,7 +334,7 @@ exports.verifyOtp = async (req, res) => {
       user = await User.create(userData);
     }
 
-    await Otp.deleteMany({ email: normalizedEmail });
+    await Otp.deleteMany({ email: normalizedEmail, purpose: otpRecord.purpose });
 
     res.status(200).json({
       success: true,
@@ -301,11 +345,14 @@ exports.verifyOtp = async (req, res) => {
     });
   } catch (error) {
     console.error('Verify OTP Error:', error);
+    if (error.code === 11000) {
+      return res.status(400).json({ success: false, message: 'An account with this email already exists.' });
+    }
     if (error.name === 'ValidationError') {
       const messages = Object.values(error.errors).map(val => val.message);
       return res.status(400).json({ success: false, message: messages.join(', ') });
     }
-    res.status(400).json({ success: false, message: 'Server Error: ' + error.message });
+    res.status(500).json({ success: false, message: 'Verification failed. Please try again.' });
   }
 };
 

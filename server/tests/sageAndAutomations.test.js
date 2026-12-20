@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { _helpers: aiHelpers } = require('../controllers/aiController');
+const aiController = require('../controllers/aiController');
+const { _helpers: aiHelpers } = aiController;
 const { _helpers: autoHelpers } = require('../controllers/automationController');
 const { resolveEdgeVoice, inferLanguageFromText } = require('../utils/tts');
 
@@ -190,4 +191,67 @@ test('tts resolveEdgeVoice and inferLanguageFromText select natural voices per l
   assert.equal(resolveEdgeVoice('es', 'en-US-EmmaMultilingualNeural'), 'es-ES-ElviraNeural');
   assert.equal(resolveEdgeVoice('fr', 'en-US-AndrewMultilingualNeural'), 'fr-FR-YvesNeural');
   assert.equal(resolveEdgeVoice('pa', 'en-US-EmmaMultilingualNeural'), 'en-US-EmmaMultilingualNeural');
+});
+
+test('aiController.processCommand takes zero-LLM non-blocking fast path for deterministic commands', async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'fake-key-should-not-be-called';
+  try {
+    let statusCode = null;
+    let body = null;
+    const req = {
+      user: { _id: 'test-user' },
+      body: { command: 'navigate to tasks', wantVoice: true }
+    };
+    const res = {
+      status(code) { statusCode = code; return this; },
+      json(payload) { body = payload; return this; }
+    };
+
+    await aiController.processCommand(req, res);
+
+    assert.equal(statusCode, 200);
+    assert.equal(body.success, true);
+    assert.equal(body.data.action, 'NAVIGATE');
+    assert.equal(body.data.payload.tab, 'tasks');
+    assert.equal(body.data.ttsAudioBase64, null);
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+  }
+});
+
+test('automationController supports tzOffset local schedule evaluation and gemini/tts hardening', async () => {
+  const { parseGeminiJson } = require('../utils/gemini');
+
+  // 04:00 UTC is 09:30 IST (tzOffset = -330 minutes)
+  const utcNow = new Date(Date.UTC(2026, 11, 20, 4, 0, 0));
+  const istAuto = {
+    enabled: true,
+    triggerType: 'schedule',
+    triggerConfig: { time: '09:00' },
+    lastRunAt: null
+  };
+  assert.equal(autoHelpers.matchesTrigger(istAuto, 'schedule', { tzOffset: -330 }, utcNow), true);
+  assert.equal(autoHelpers.matchesTrigger(istAuto, 'schedule', { tzOffset: 0 }, utcNow), false);
+
+  // parseGeminiJson strips <think> blocks safely
+  const parsed = parseGeminiJson('<think>reasoning</think>\n```json\n{"ok":true}\n```');
+  assert.equal(parsed.ok, true);
+
+  // parseCommandLocally supports NOTIFY automation
+  const notifyAuto = aiHelpers.parseCommandLocally('create an automation every day at 9am to notify me Drink water', {});
+  assert.equal(notifyAuto.action, 'CREATE_AUTOMATION');
+  assert.equal(notifyAuto.payload.actionType, 'NOTIFY');
+  assert.equal(notifyAuto.payload.actionPayload.message, 'Drink water');
+
+  // synthesizeVoice returns 400 for HTML-only strings
+  let ttsStatus = null;
+  let ttsBody = null;
+  await aiController.synthesizeVoice(
+    { body: { text: '<b></b>' } },
+    { status(c) { ttsStatus = c; return this; }, json(p) { ttsBody = p; return this; } }
+  );
+  assert.equal(ttsStatus, 400);
+  assert.equal(ttsBody.success, false);
 });

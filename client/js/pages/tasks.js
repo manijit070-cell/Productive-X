@@ -68,7 +68,9 @@ async function loadTasks() {
 
           let dateHtml = '';
           if (task.dueDate) {
-            const isLate = new Date(task.dueDate) < new Date() && task.status !== 'Completed';
+            const todayStart = new Date();
+            todayStart.setHours(0, 0, 0, 0);
+            const isLate = new Date(task.dueDate) < todayStart && task.status !== 'Completed';
             const color = isLate ? 'var(--danger-color)' : 'var(--warning-color)';
             dateHtml = `<span style="font-size: 0.75rem; color: ${color};"><i class="fa-regular fa-clock"></i> ${new Date(task.dueDate).toLocaleDateString()}</span>`;
           }

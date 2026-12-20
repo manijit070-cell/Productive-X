@@ -17,11 +17,15 @@ const SettingsSchema = new mongoose.Schema({
   },
   pomodoroWorkTime: {
     type: Number,
-    default: 25
+    default: 25,
+    min: 1,
+    max: 180
   },
   pomodoroBreakTime: {
     type: Number,
-    default: 5
+    default: 5,
+    min: 1,
+    max: 60
   }
 });
 

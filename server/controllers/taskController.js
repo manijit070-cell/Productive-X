@@ -1,10 +1,11 @@
 const Task = require('../models/Task');
 
 function pickTaskUpdates(body) {
+  const safeBody = body && typeof body === 'object' ? body : {};
   const allowed = ['title', 'description', 'status', 'priority', 'labels', 'dueDate', 'subtasks', 'attachments', 'comments'];
   const updates = {};
   for (const key of allowed) {
-    if (body[key] !== undefined) updates[key] = body[key];
+    if (safeBody[key] !== undefined) updates[key] = safeBody[key];
   }
   return updates;
 }
@@ -20,16 +21,9 @@ exports.getTasks = async (req, res) => {
 
 exports.createTask = async (req, res) => {
   try {
-    const { title, description, status, priority, labels, dueDate } = req.body;
-    const task = await Task.create({
-      user: req.user._id,
-      title,
-      description,
-      status,
-      priority,
-      labels,
-      dueDate
-    });
+    const fields = pickTaskUpdates(req.body);
+    fields.user = req.user._id;
+    const task = await Task.create(fields);
     res.status(201).json({ success: true, data: task });
   } catch (error) {
     const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;

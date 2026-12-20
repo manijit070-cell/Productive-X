@@ -15,7 +15,8 @@ const NoteSchema = new mongoose.Schema({
   },
   content: {
     type: String,
-    required: [true, 'Please add content']
+    required: [true, 'Please add content'],
+    trim: true
   },
   isPinned: {
     type: Boolean,

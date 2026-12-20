@@ -5,12 +5,34 @@ const Expense = require('../models/Expense');
 const Notification = require('../models/Notification');
 
 function pickAutomationFields(body) {
+  const safeBody = body && typeof body === 'object' ? body : {};
   const allowed = ['name', 'enabled', 'triggerType', 'triggerConfig', 'actionType', 'actionPayload'];
   const fields = {};
   for (const key of allowed) {
-    if (body[key] !== undefined) fields[key] = body[key];
+    if (safeBody[key] !== undefined) fields[key] = safeBody[key];
   }
   return fields;
+}
+
+function getTimeInZone(date, tzOffsetMinutes) {
+  const d = new Date(date);
+  if (typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)) {
+    const shifted = new Date(d.getTime() - tzOffsetMinutes * 60 * 1000);
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth(),
+      day: shifted.getUTCDate(),
+      hours: shifted.getUTCHours(),
+      minutes: shifted.getUTCMinutes()
+    };
+  }
+  return {
+    year: d.getFullYear(),
+    month: d.getMonth(),
+    day: d.getDate(),
+    hours: d.getHours(),
+    minutes: d.getMinutes()
+  };
 }
 
 async function executeAutomationAction(automation, userId, context = {}) {
@@ -18,7 +40,7 @@ async function executeAutomationAction(automation, userId, context = {}) {
   const label = context.label || automation.name;
 
   if (automation.actionType === 'ADD_TASK') {
-    const title = String(payload.title || `Follow up: ${label}`).trim().slice(0, 100);
+    const title = (String(payload.title || '').trim() || `Follow up: ${label}`).slice(0, 100);
     const task = await Task.create({
       user: userId,
       title,
@@ -30,8 +52,8 @@ async function executeAutomationAction(automation, userId, context = {}) {
   }
 
   if (automation.actionType === 'ADD_NOTE') {
-    const title = String(payload.title || automation.name).trim().slice(0, 100);
-    const content = String(payload.content || `Triggered by ${automation.triggerType} at ${new Date().toLocaleString()}`);
+    const title = (String(payload.title || '').trim() || String(automation.name || 'Automation Note').trim()).slice(0, 100);
+    const content = String(payload.content || '').trim() || `Triggered by ${automation.triggerType} at ${new Date().toLocaleString()}`;
     const note = await Note.create({
       user: userId,
       title,
@@ -43,11 +65,12 @@ async function executeAutomationAction(automation, userId, context = {}) {
 
   if (automation.actionType === 'ADD_EXPENSE') {
     const amount = Number(payload.amount);
-    if (!isNaN(amount) && amount > 0) {
+    if (Number.isFinite(amount) && amount > 0) {
+      const category = String(payload.category || '').trim() || 'Automated';
       const expense = await Expense.create({
         user: userId,
         amount,
-        category: String(payload.category || 'Automated').trim(),
+        category,
         type: payload.type === 'Income' ? 'Income' : 'Expense',
         description: `Automation: ${automation.name}`
       });
@@ -57,12 +80,13 @@ async function executeAutomationAction(automation, userId, context = {}) {
   }
 
   if (automation.actionType === 'START_POMODORO') {
-    const minutes = Math.max(1, Math.min(180, Number(payload.minutes) || 25));
+    const parsedMins = Number(payload.minutes);
+    const minutes = Math.max(1, Math.min(180, Number.isFinite(parsedMins) ? parsedMins : 25));
     return { type: 'START_POMODORO', minutes, message: `Automation "${automation.name}" starting ${minutes}m focus session` };
   }
 
   // NOTIFY
-  const msg = String(payload.message || `Automation "${automation.name}" executed`).trim();
+  const msg = String(payload.message || '').trim() || `Automation "${automation.name}" executed`;
   await Notification.create({
     user: userId,
     message: msg,
@@ -76,20 +100,26 @@ function matchesTrigger(automation, eventType, eventData = {}, now = new Date())
   if (automation.triggerType !== eventType) return false;
 
   const config = automation.triggerConfig || {};
+  const tzOffset = typeof eventData?.tzOffset === 'number' && Number.isFinite(eventData.tzOffset)
+    ? eventData.tzOffset
+    : null;
 
   if (eventType === 'schedule') {
     // Run at most once per calendar day after configured HH:MM
     const [hh = '09', mm = '00'] = String(config.time || '09:00').split(':');
-    const targetMinutes = (parseInt(hh, 10) || 0) * 60 + (parseInt(mm, 10) || 0);
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const parsedH = Math.max(0, Math.min(23, parseInt(hh, 10) || 0));
+    const parsedM = Math.max(0, Math.min(59, parseInt(mm, 10) || 0));
+    const targetMinutes = parsedH * 60 + parsedM;
+    const nowLocal = getTimeInZone(now, tzOffset);
+    const nowMinutes = nowLocal.hours * 60 + nowLocal.minutes;
     if (nowMinutes < targetMinutes) return false;
 
     if (automation.lastRunAt) {
-      const last = new Date(automation.lastRunAt);
+      const lastLocal = getTimeInZone(automation.lastRunAt, tzOffset);
       if (
-        last.getFullYear() === now.getFullYear() &&
-        last.getMonth() === now.getMonth() &&
-        last.getDate() === now.getDate()
+        lastLocal.year === nowLocal.year &&
+        lastLocal.month === nowLocal.month &&
+        lastLocal.day === nowLocal.day
       ) {
         return false;
       }
@@ -100,11 +130,12 @@ function matchesTrigger(automation, eventType, eventData = {}, now = new Date())
   if (eventType === 'app_opened') {
     // Once per calendar day on app open
     if (automation.lastRunAt) {
-      const last = new Date(automation.lastRunAt);
+      const nowLocal = getTimeInZone(now, tzOffset);
+      const lastLocal = getTimeInZone(automation.lastRunAt, tzOffset);
       if (
-        last.getFullYear() === now.getFullYear() &&
-        last.getMonth() === now.getMonth() &&
-        last.getDate() === now.getDate()
+        lastLocal.year === nowLocal.year &&
+        lastLocal.month === nowLocal.month &&
+        lastLocal.day === nowLocal.day
       ) {
         return false;
       }
@@ -156,6 +187,18 @@ exports.updateAutomation = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Not authorized' });
     }
     const updates = pickAutomationFields(req.body);
+    if (updates.triggerConfig && typeof updates.triggerConfig === 'object') {
+      updates.triggerConfig = {
+        ...(automation.triggerConfig?.toObject ? automation.triggerConfig.toObject() : automation.triggerConfig || {}),
+        ...updates.triggerConfig
+      };
+    }
+    if (updates.actionPayload && typeof updates.actionPayload === 'object') {
+      updates.actionPayload = {
+        ...(automation.actionPayload?.toObject ? automation.actionPayload.toObject() : automation.actionPayload || {}),
+        ...updates.actionPayload
+      };
+    }
     automation = await Automation.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     res.json({ success: true, data: automation });
   } catch (error) {
@@ -201,10 +244,15 @@ exports.runAutomationNow = async (req, res) => {
 
 exports.triggerAutomations = async (req, res) => {
   try {
-    const { eventType, eventData } = req.body;
-    if (!eventType) {
-      return res.status(400).json({ success: false, message: 'eventType is required' });
+    const { eventType, eventData, tzOffset } = req.body || {};
+    if (!eventType || typeof eventType !== 'string') {
+      return res.status(400).json({ success: false, message: 'eventType must be a valid string' });
     }
+
+    const mergedEventData = {
+      ...(eventData && typeof eventData === 'object' ? eventData : {}),
+      ...(Number.isFinite(Number(tzOffset)) ? { tzOffset: Number(tzOffset) } : {})
+    };
 
     const candidates = await Automation.find({
       user: req.user._id,
@@ -216,20 +264,34 @@ exports.triggerAutomations = async (req, res) => {
     const now = new Date();
 
     for (const automation of candidates) {
-      if (matchesTrigger(automation, eventType, eventData, now)) {
-        const result = await executeAutomationAction(automation, req.user._id, {
-          label: eventData?.title || eventData?.name || eventData?.category || automation.name
+      if (!matchesTrigger(automation, eventType, mergedEventData, now)) continue;
+
+      // Atomically claim once-per-day schedule/app_opened executions to prevent concurrent duplicate triggers
+      const claimFilter = { _id: automation._id };
+      if (eventType === 'schedule' || eventType === 'app_opened') {
+        claimFilter.lastRunAt = automation.lastRunAt || null;
+      }
+      const claimed = await Automation.findOneAndUpdate(
+        claimFilter,
+        { $set: { lastRunAt: now }, $inc: { runCount: 1 } },
+        { new: true }
+      );
+      if (!claimed) continue;
+
+      try {
+        const result = await executeAutomationAction(claimed, req.user._id, {
+          label: mergedEventData?.title || mergedEventData?.name || mergedEventData?.category || claimed.name
         });
-        automation.lastRunAt = now;
-        automation.runCount = (automation.runCount || 0) + 1;
-        await automation.save();
-        executed.push({ automationId: automation._id, name: automation.name, result });
+        executed.push({ automationId: claimed._id, name: claimed.name, result });
+      } catch (execErr) {
+        console.error(`Automation execution error (${claimed._id}):`, execErr.message);
       }
     }
 
     res.json({ success: true, data: executed });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;
+    res.status(status).json({ success: false, message: error.message });
   }
 };
 

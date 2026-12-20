@@ -35,7 +35,7 @@ app.use('/api', limiter);
 app.use(express.json({ limit: '2mb' }));
 app.use(cors());
 
-// Express 5-safe NoSQL injection sanitizer (mutates object keys in-place without reassigning req.query)
+// Express 5-safe NoSQL injection sanitizer (caches sanitized query object onto req)
 function sanitizeObject(obj) {
   if (!obj || typeof obj !== 'object') return;
   if (Array.isArray(obj)) {
@@ -54,7 +54,14 @@ function sanitizeObject(obj) {
 app.use((req, res, next) => {
   sanitizeObject(req.body);
   sanitizeObject(req.params);
-  sanitizeObject(req.query);
+  const sanitizedQuery = req.query;
+  sanitizeObject(sanitizedQuery);
+  Object.defineProperty(req, 'query', {
+    value: sanitizedQuery,
+    configurable: true,
+    enumerable: true,
+    writable: true
+  });
   next();
 });
 

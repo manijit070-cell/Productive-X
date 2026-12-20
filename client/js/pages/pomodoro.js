@@ -4,7 +4,9 @@ import { triggerAutomationEvent } from './automations.js';
 let timerInterval;
 let workMinutes = 25;
 let breakMinutes = 5;
+let activeSessionMinutes = 25;
 let timeLeft = 0;
+let endTimeMs = null;
 let isRunning = false;
 let mode = 'work'; // work or break
 let history = []; // { timestamp, duration }
@@ -12,6 +14,7 @@ let history = []; // { timestamp, duration }
 export function initPomodoro() {
   loadSettings();
   loadHistory();
+  activeSessionMinutes = workMinutes;
 
   document.getElementById('pomodoro-start').onclick = toggleTimer;
   document.getElementById('pomodoro-reset').onclick = resetTimer;
@@ -19,10 +22,14 @@ export function initPomodoro() {
 
   if (!window._pomodoroListenersAdded) {
     window.addEventListener('ai_start_pomodoro', (e) => {
-      if (e.detail && e.detail.minutes) {
-        workMinutes = Math.max(1, parseInt(e.detail.minutes, 10) || 25);
-        timeLeft = workMinutes * 60;
-      }
+      clearInterval(timerInterval);
+      isRunning = false;
+
+      const sprintMins = (e.detail && e.detail.minutes)
+        ? Math.max(1, Math.min(180, parseInt(e.detail.minutes, 10) || workMinutes))
+        : workMinutes;
+      activeSessionMinutes = sprintMins;
+      timeLeft = sprintMins * 60;
       mode = 'work';
 
       document.getElementById('pomodoro-mode').innerHTML = 'Switch to Break';
@@ -31,9 +38,7 @@ export function initPomodoro() {
       if (circle) circle.style.stroke = 'var(--primary-color)';
 
       updateDisplay();
-      if (!isRunning) {
-        toggleTimer();
-      }
+      toggleTimer();
     });
 
     window.addEventListener('ai_pause_pomodoro', () => {
@@ -71,6 +76,7 @@ export function initPomodoro() {
       showToast('Settings saved');
 
       if (!isRunning) {
+        activeSessionMinutes = workMinutes;
         timeLeft = (mode === 'work' ? workMinutes : breakMinutes) * 60;
         updateDisplay();
       }
@@ -121,7 +127,7 @@ function saveHistory() {
 
 function recordSession() {
   if (mode !== 'work') return;
-  const totalSeconds = workMinutes * 60;
+  const totalSeconds = activeSessionMinutes * 60;
   const elapsedSeconds = totalSeconds - timeLeft;
   const elapsedMinutes = Math.floor(elapsedSeconds / 60);
 
@@ -139,9 +145,11 @@ function toggleTimer() {
   const btn = document.getElementById('pomodoro-start');
   if (isRunning) {
     clearInterval(timerInterval);
+    endTimeMs = null;
     btn.innerHTML = '<i class="fa-solid fa-play"></i> Start';
   } else {
-    timerInterval = setInterval(tick, 1000);
+    endTimeMs = Date.now() + timeLeft * 1000;
+    timerInterval = setInterval(tick, 500);
     btn.innerHTML = '<i class="fa-solid fa-pause"></i> Pause';
   }
   isRunning = !isRunning;
@@ -149,18 +157,20 @@ function toggleTimer() {
 
 function resetTimer() {
   clearInterval(timerInterval);
-  if (isRunning || timeLeft < (mode === 'work' ? workMinutes * 60 : breakMinutes * 60)) {
+  if (isRunning || timeLeft < (mode === 'work' ? activeSessionMinutes * 60 : breakMinutes * 60)) {
     recordSession();
   }
 
   isRunning = false;
+  endTimeMs = null;
+  activeSessionMinutes = workMinutes;
   timeLeft = (mode === 'work' ? workMinutes : breakMinutes) * 60;
   document.getElementById('pomodoro-start').innerHTML = '<i class="fa-solid fa-play"></i> Start';
   updateDisplay();
 }
 
 function toggleMode(skipRecord = false) {
-  if (!skipRecord && (isRunning || timeLeft < (mode === 'work' ? workMinutes * 60 : breakMinutes * 60))) {
+  if (!skipRecord && (isRunning || timeLeft < (mode === 'work' ? activeSessionMinutes * 60 : breakMinutes * 60))) {
     recordSession();
   }
 
@@ -175,6 +185,8 @@ function toggleMode(skipRecord = false) {
 
   clearInterval(timerInterval);
   isRunning = false;
+  endTimeMs = null;
+  activeSessionMinutes = workMinutes;
   timeLeft = (mode === 'work' ? workMinutes : breakMinutes) * 60;
   document.getElementById('pomodoro-start').innerHTML = '<i class="fa-solid fa-play"></i> Start';
   updateDisplay();
@@ -196,25 +208,33 @@ function playCompletionBeep() {
 }
 
 function tick() {
-  if (timeLeft > 0) {
-    timeLeft--;
-    updateDisplay();
-  } else {
-    clearInterval(timerInterval);
-    isRunning = false;
-
-    playCompletionBeep();
-
-    if (mode === 'work') {
-      recordSession();
-      triggerAutomationEvent('pomodoro_completed', { minutes: workMinutes });
-      customAlert('Focus session complete! Great job!');
-    } else {
-      customAlert('Break over! Back to work.');
+  const remaining = endTimeMs ? Math.max(0, Math.ceil((endTimeMs - Date.now()) / 1000)) : Math.max(0, timeLeft - 1);
+  if (remaining > 0) {
+    if (remaining !== timeLeft) {
+      timeLeft = remaining;
+      updateDisplay();
     }
-    // Pass skipRecord=true so the completed focus session is not recorded twice
-    toggleMode(true);
+    return;
   }
+
+  timeLeft = 0;
+  updateDisplay();
+  clearInterval(timerInterval);
+  isRunning = false;
+  endTimeMs = null;
+
+  playCompletionBeep();
+
+  if (mode === 'work') {
+    const completedMins = activeSessionMinutes;
+    recordSession();
+    triggerAutomationEvent('pomodoro_completed', { minutes: completedMins });
+    customAlert('Focus session complete! Great job!');
+  } else {
+    customAlert('Break over! Back to work.');
+  }
+  // Pass skipRecord=true so the completed focus session is not recorded twice
+  toggleMode(true);
 }
 
 function updateDisplay() {
@@ -222,7 +242,7 @@ function updateDisplay() {
   const s = (timeLeft % 60).toString().padStart(2, '0');
   document.getElementById('pomodoro-display').textContent = `${m}:${s}`;
 
-  const total = (mode === 'work' ? workMinutes : breakMinutes) * 60;
+  const total = (mode === 'work' ? activeSessionMinutes : breakMinutes) * 60;
   const progress = total > 0 ? timeLeft / total : 0;
   const circumference = 2 * Math.PI * 90;
   const offset = circumference - (progress * circumference);

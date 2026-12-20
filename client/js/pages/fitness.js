@@ -3,6 +3,67 @@ import { showToast, escapeHtml } from '../components/ui.js';
 
 let fitnessData = null;
 
+function populateFitnessProfileForm() {
+  if (!fitnessData || !fitnessData.profile) return;
+  if (fitnessData.profile.weight) document.getElementById('fit-weight').value = fitnessData.profile.weight;
+  if (fitnessData.profile.height) document.getElementById('fit-height').value = fitnessData.profile.height;
+  if (fitnessData.profile.goal) document.getElementById('fit-goal').value = fitnessData.profile.goal;
+  if (fitnessData.profile.fitnessLevel) document.getElementById('fit-level').value = fitnessData.profile.fitnessLevel;
+  if (fitnessData.profile.environment) document.getElementById('fit-environment').value = fitnessData.profile.environment;
+  if (fitnessData.profile.equipment) document.getElementById('fit-equipment').value = fitnessData.profile.equipment;
+}
+
+export async function exportFitnessHistory() {
+  try {
+    if (!fitnessData) {
+      const res = await api.getFitnessProfile();
+      if (res && res.success) {
+        fitnessData = res.data;
+      }
+    }
+  } catch (err) {
+    showToast(err.message || 'Failed to load fitness history', 'error');
+    return;
+  }
+
+  if (!fitnessData || !fitnessData.logs || fitnessData.logs.length === 0) {
+    showToast('No logged data to export yet.', 'error');
+    return;
+  }
+
+  const target = fitnessData.plan?.nutritionPlan || {};
+
+  let csvContent = '';
+  csvContent += 'Date,Workout Completed,Target Calories,Consumed Calories,Target Protein,Consumed Protein,Target Carbs,Consumed Carbs,Target Fat,Consumed Fat,Notes\n';
+
+  fitnessData.logs.forEach(log => {
+    const d = new Date(log.date).toLocaleDateString();
+    const workout = log.completedWorkout ? 'Yes' : 'No';
+    const tCals = target.dailyCalories || 0;
+    const cCals = log.caloriesConsumed || 0;
+    const tPro = target.proteinGrams || 0;
+    const cPro = log.proteinConsumed || 0;
+    const tCarbs = target.carbsGrams || 0;
+    const cCarbs = log.carbsConsumed || 0;
+    const tFat = target.fatGrams || 0;
+    const cFat = log.fatConsumed || 0;
+    const notes = log.notes ? `"${String(log.notes).replace(/"/g, '""')}"` : '';
+
+    csvContent += `${d},${workout},${tCals},${cCals},${tPro},${cPro},${tCarbs},${cCarbs},${tFat},${cFat},${notes}\n`;
+  });
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', 'fitness_history.csv');
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  showToast('Export successful!', 'success');
+}
+
 export async function initFitness() {
   try {
     const res = await api.getFitnessProfile();
@@ -16,28 +77,49 @@ export async function initFitness() {
   }
 
   document.getElementById('fitness-settings-btn').onclick = () => {
+    populateFitnessProfileForm();
     document.getElementById('fitness-dashboard').style.display = 'none';
     document.getElementById('fitness-onboarding').style.display = 'block';
+    const cancelBtn = document.getElementById('btn-cancel-profile-edit');
+    if (cancelBtn) {
+      const hasPlan = Boolean(fitnessData?.plan && Array.isArray(fitnessData.plan.workoutPlan) && fitnessData.plan.workoutPlan.length > 0);
+      cancelBtn.style.display = hasPlan ? 'inline-flex' : 'none';
+    }
   };
+
+  const cancelEditBtn = document.getElementById('btn-cancel-profile-edit');
+  if (cancelEditBtn) {
+    cancelEditBtn.onclick = () => {
+      document.getElementById('fitness-onboarding').style.display = 'none';
+      document.getElementById('fitness-dashboard').style.display = 'block';
+    };
+  }
 
   document.getElementById('btn-generate-plan').onclick = generatePlan;
 
   document.getElementById('btn-log-workout').onclick = async () => {
     const btn = document.getElementById('btn-log-workout');
     const prevHtml = btn.innerHTML;
+    let saved = false;
     try {
       btn.disabled = true;
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
       const res = await api.logFitnessData({ completedWorkout: true });
-      if (res.success) {
+      if (res && res.success) {
+        saved = true;
         showToast('Workout completed! Great job!', 'success');
         fitnessData = res.data;
         renderFitnessUI();
+      } else {
+        showToast(res?.message || 'Could not log workout', 'error');
       }
     } catch (e) {
-      btn.disabled = false;
-      btn.innerHTML = prevHtml;
       showToast('Error logging workout', 'error');
+    } finally {
+      if (!saved) {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
+      }
     }
   };
 
@@ -84,56 +166,7 @@ export async function initFitness() {
 
   const exportBtn = document.getElementById('btn-export-fitness');
   if (exportBtn) {
-    exportBtn.onclick = async () => {
-      try {
-        if (!fitnessData) {
-          const res = await api.getFitnessProfile();
-          if (res && res.success) {
-            fitnessData = res.data;
-          }
-        }
-      } catch (err) {
-        showToast(err.message || 'Failed to load fitness history', 'error');
-        return;
-      }
-
-      if (!fitnessData || !fitnessData.logs || fitnessData.logs.length === 0) {
-        showToast('No logged data to export yet.', 'error');
-        return;
-      }
-
-      const target = fitnessData.plan?.nutritionPlan || {};
-
-      let csvContent = '';
-      csvContent += 'Date,Workout Completed,Target Calories,Consumed Calories,Target Protein,Consumed Protein,Target Carbs,Consumed Carbs,Target Fat,Consumed Fat,Notes\n';
-
-      fitnessData.logs.forEach(log => {
-        const d = new Date(log.date).toLocaleDateString();
-        const workout = log.completedWorkout ? 'Yes' : 'No';
-        const tCals = target.dailyCalories || 0;
-        const cCals = log.caloriesConsumed || 0;
-        const tPro = target.proteinGrams || 0;
-        const cPro = log.proteinConsumed || 0;
-        const tCarbs = target.carbsGrams || 0;
-        const cCarbs = log.carbsConsumed || 0;
-        const tFat = target.fatGrams || 0;
-        const cFat = log.fatConsumed || 0;
-        const notes = log.notes ? `"${String(log.notes).replace(/"/g, '""')}"` : '';
-
-        csvContent += `${d},${workout},${tCals},${cCals},${tPro},${cPro},${tCarbs},${cCarbs},${tFat},${cFat},${notes}\n`;
-      });
-
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', 'fitness_history.csv');
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showToast('Export successful!', 'success');
-    };
+    exportBtn.onclick = exportFitnessHistory;
   }
 
   if (!window._fitnessAiListenerAdded) {
@@ -160,17 +193,12 @@ function renderFitnessUI() {
     onboarding.style.display = 'block';
     dashboard.style.display = 'none';
 
-    if (fitnessData && fitnessData.profile) {
-      if (fitnessData.profile.weight) document.getElementById('fit-weight').value = fitnessData.profile.weight;
-      if (fitnessData.profile.height) document.getElementById('fit-height').value = fitnessData.profile.height;
-      if (fitnessData.profile.goal) document.getElementById('fit-goal').value = fitnessData.profile.goal;
-      if (fitnessData.profile.fitnessLevel) document.getElementById('fit-level').value = fitnessData.profile.fitnessLevel;
-      if (fitnessData.profile.environment) document.getElementById('fit-environment').value = fitnessData.profile.environment;
-      if (fitnessData.profile.equipment) document.getElementById('fit-equipment').value = fitnessData.profile.equipment;
-    }
+    populateFitnessProfileForm();
   } else {
     onboarding.style.display = 'none';
     dashboard.style.display = 'block';
+    const cancelBtn = document.getElementById('btn-cancel-profile-edit');
+    if (cancelBtn) cancelBtn.style.display = 'none';
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);

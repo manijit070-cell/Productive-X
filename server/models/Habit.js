@@ -10,11 +10,13 @@ const HabitSchema = new mongoose.Schema({
   name: {
     type: String,
     required: [true, 'Please add a habit name'],
-    trim: true
+    trim: true,
+    maxlength: [100, 'Habit name cannot be more than 100 characters']
   },
   streak: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   tracking: [{
     type: Date

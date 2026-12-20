@@ -1,17 +1,25 @@
 const Goal = require('../models/Goal');
 
 function pickGoalFields(body) {
+  const safeBody = body && typeof body === 'object' ? body : {};
   const allowed = ['title', 'deadline', 'progress', 'priority', 'completed'];
   const fields = {};
   for (const key of allowed) {
-    if (body[key] !== undefined) fields[key] = body[key];
+    if (safeBody[key] !== undefined) fields[key] = safeBody[key];
   }
   if (fields.progress !== undefined) {
     const p = Number(fields.progress);
-    if (!isNaN(p) && p >= 100) {
-      fields.progress = 100;
-      fields.completed = true;
+    if (Number.isFinite(p)) {
+      if (p >= 100) {
+        fields.progress = 100;
+        fields.completed = true;
+      } else if (p >= 0) {
+        fields.progress = p;
+        if (safeBody.completed === undefined) fields.completed = false;
+      }
     }
+  } else if (fields.completed === true) {
+    fields.progress = 100;
   }
   return fields;
 }

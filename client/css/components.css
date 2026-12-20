@@ -198,6 +198,15 @@
   gap: 1rem;
 }
 
+@media (max-width: 768px) {
+  .toast-container {
+    bottom: calc(5.25rem + env(safe-area-inset-bottom));
+    right: 0.75rem;
+    left: 0.75rem;
+    align-items: stretch;
+  }
+}
+
 .toast {
   background-color: var(--card-bg);
   color: var(--text-main);

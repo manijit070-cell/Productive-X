@@ -1,22 +1,28 @@
 const Settings = require('../models/Settings');
 
 function pickSettingsFields(body) {
+  const safeBody = body && typeof body === 'object' ? body : {};
   const allowed = ['darkMode', 'notificationsEnabled', 'pomodoroWorkTime', 'pomodoroBreakTime'];
   const fields = {};
   for (const key of allowed) {
-    if (body[key] !== undefined) fields[key] = body[key];
+    if (safeBody[key] !== undefined) fields[key] = safeBody[key];
   }
   return fields;
 }
 
 exports.getSettings = async (req, res) => {
   try {
-    let settings = await Settings.findOne({ user: req.user._id });
-    if (!settings) {
-      settings = await Settings.create({ user: req.user._id });
-    }
+    const settings = await Settings.findOneAndUpdate(
+      { user: req.user._id },
+      { $setOnInsert: { user: req.user._id } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
     res.json({ success: true, data: settings });
   } catch (error) {
+    if (error.code === 11000) {
+      const existing = await Settings.findOne({ user: req.user._id });
+      if (existing) return res.json({ success: true, data: existing });
+    }
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -24,12 +30,11 @@ exports.getSettings = async (req, res) => {
 exports.updateSettings = async (req, res) => {
   try {
     const updates = pickSettingsFields(req.body);
-    let settings = await Settings.findOne({ user: req.user._id });
-    if (!settings) {
-      settings = await Settings.create({ user: req.user._id, ...updates });
-    } else {
-      settings = await Settings.findOneAndUpdate({ user: req.user._id }, updates, { new: true, runValidators: true });
-    }
+    const settings = await Settings.findOneAndUpdate(
+      { user: req.user._id },
+      { $set: updates, $setOnInsert: { user: req.user._id } },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+    );
     res.json({ success: true, data: settings });
   } catch (error) {
     const status = (error.name === 'ValidationError' || error.name === 'CastError') ? 400 : 500;

@@ -25,14 +25,12 @@ export async function triggerAutomationEvent(eventType, eventData = {}) {
   try {
     const res = await api.triggerAutomations(eventType, eventData);
     if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
-      res.data.forEach(({ result }) => {
-        if (!result) return;
+      for (const { result } of res.data) {
+        if (!result) continue;
         if (result.message) showToast(result.message, 'success');
         if (result.type === 'START_POMODORO') {
-          window.navigateToModule?.('pomodoro');
-          setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: result.minutes || 25 } }));
-          }, 150);
+          await window.navigateToModule?.('pomodoro');
+          window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: result.minutes || 25 } }));
         } else if (result.type === 'ADD_TASK') {
           window.dispatchEvent(new CustomEvent('ai_refresh_tasks'));
           window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
@@ -42,7 +40,7 @@ export async function triggerAutomationEvent(eventType, eventData = {}) {
           window.dispatchEvent(new CustomEvent('ai_refresh_expenses'));
           window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
         }
-      });
+      }
       window.dispatchEvent(new CustomEvent('ai_refresh_automations'));
     }
   } catch (_) {
@@ -284,11 +282,12 @@ export async function loadAutomations() {
             const result = runRes.data?.result;
             showToast(result?.message || `Executed "${auto.name}"`);
             if (result?.type === 'START_POMODORO') {
-              window.navigateToModule?.('pomodoro');
-              setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: result.minutes || 25 } }));
-              }, 150);
+              await window.navigateToModule?.('pomodoro');
+              window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: result.minutes || 25 } }));
             } else {
+              if (result?.type === 'ADD_TASK') window.dispatchEvent(new CustomEvent('ai_refresh_tasks'));
+              else if (result?.type === 'ADD_NOTE') window.dispatchEvent(new CustomEvent('ai_refresh_notes'));
+              else if (result?.type === 'ADD_EXPENSE') window.dispatchEvent(new CustomEvent('ai_refresh_expenses'));
               window.dispatchEvent(new CustomEvent('ai_refresh_dashboard'));
             }
             await loadAutomations();

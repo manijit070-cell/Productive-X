@@ -180,6 +180,8 @@ export function renderDashboard(data, tasks = []) {
   if (habitsBar && habits.length > 0) {
     const habitPercent = Math.round((habitsDoneToday / habits.length) * 100);
     MotionKit.animateProgressBar(habitsBar, habitPercent);
+  } else if (habitsBar) {
+    MotionKit.animateProgressBar(habitsBar, 0);
   }
 
   // 7. Render Priority Tasks Widget
@@ -199,7 +201,7 @@ export function renderDashboard(data, tasks = []) {
   const inprog = tasks.filter(t => t.status === 'In Progress' || t.status === 'Review').length;
   const comp = completedTasks;
   const taskChartData = [todo, inprog, comp];
-  const expenseChartData = [income || 1, expense || 0];
+  const expenseChartData = [income || 0, expense || 0];
 
   initCharts(taskChartData, expenseChartData, totalTasks, income, expense);
 
@@ -253,7 +255,9 @@ function renderPriorityTasks(tasks) {
     let dueDateTag = '';
     if (task.dueDate) {
       const d = new Date(task.dueDate);
-      const isPast = d < new Date();
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const isPast = d < todayStart;
       dueDateTag = `<span class="task-due-tag ${isPast ? 'overdue' : ''}"><i class="fa-regular fa-clock"></i> ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>`;
     }
 
@@ -291,6 +295,7 @@ function renderPriorityTasks(tasks) {
         showToast('Task completed! Great job! 🎉');
         const taskTitle = row?.querySelector('.dash-task-title')?.textContent || '';
         triggerAutomationEvent('task_completed', { title: taskTitle });
+        window.dispatchEvent(new Event('ai_refresh_tasks'));
         setTimeout(() => {
           window.dispatchEvent(new Event('ai_refresh_dashboard'));
         }, 350);
@@ -381,6 +386,7 @@ function renderGoalsWidget(goals) {
           const goalTitle = btn.closest('.dash-goal-row')?.querySelector('.dash-goal-title')?.textContent || '';
           triggerAutomationEvent('goal_reached', { title: goalTitle });
         }
+        window.dispatchEvent(new Event('ai_refresh_goals'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -452,6 +458,7 @@ function renderHabitsWidget(habits) {
         await api.updateHabit(habitId, { streak: newStreak, tracking });
         showToast(`Habit checked in! Streak: ${newStreak} days 🔥`);
         triggerAutomationEvent('habit_checked_in', { name: habit.name });
+        window.dispatchEvent(new Event('ai_refresh_habits'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -526,6 +533,7 @@ function setupDashboardActions() {
       try {
         await api.createTask({ title: title.trim(), status: 'To Do', priority: 'Medium' });
         showToast('Task added to your queue ✨');
+        window.dispatchEvent(new Event('ai_refresh_tasks'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -558,6 +566,7 @@ function setupDashboardActions() {
         });
         showToast('Expense recorded successfully 💳');
         triggerAutomationEvent('expense_added', { amount, category: category.trim() });
+        window.dispatchEvent(new Event('ai_refresh_expenses'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -593,12 +602,10 @@ function setupDashboardActions() {
   // Quick 25m Sprint
   const btnPomoSprint = document.getElementById('dash-pomo-quick-btn');
   if (btnPomoSprint) {
-    btnPomoSprint.onclick = () => {
+    btnPomoSprint.onclick = async () => {
       if (typeof window.navigateToModule === 'function') {
-        window.navigateToModule('pomodoro');
-        setTimeout(() => {
-          document.getElementById('pomodoro-start')?.click();
-        }, 300);
+        await window.navigateToModule('pomodoro');
+        window.dispatchEvent(new CustomEvent('ai_start_pomodoro', { detail: { minutes: 25 } }));
       }
     };
   }
@@ -626,6 +633,7 @@ function setupDashboardActions() {
     try {
       await api.createGoal({ title: title.trim(), deadline, progress: 0 });
       showToast('Milestone set! Let\'s crush it 🎯');
+      window.dispatchEvent(new Event('ai_refresh_goals'));
       window.dispatchEvent(new Event('ai_refresh_dashboard'));
     } catch (err) {
       showToast(err.message, 'error');
@@ -639,6 +647,7 @@ function setupDashboardActions() {
       try {
         await api.createHabit({ name: name.trim() });
         showToast('Habit tracker started! 🌟');
+        window.dispatchEvent(new Event('ai_refresh_habits'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
         showToast(err.message, 'error');
@@ -947,7 +956,8 @@ function escapeHtml(str) {
 }
 
 window.addEventListener('themeChanged', () => {
-  if (lastDashboardData && lastTasksData) {
+  const dashSection = document.getElementById('module-dashboard');
+  if (dashSection?.classList.contains('active') && lastDashboardData && lastTasksData) {
     renderDashboard(lastDashboardData, lastTasksData);
   }
 });

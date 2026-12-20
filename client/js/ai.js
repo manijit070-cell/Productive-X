@@ -45,6 +45,7 @@ export function initAI() {
   let currentUtterance = null;
   let currentAudioUrl = null;
   let activeSpeechToken = 0;
+  let activeCommandToken = 0;
   let activeAudioRecorder = null;
   let activeCaptureToken = 0;
   let isAudioRecording = false;
@@ -55,9 +56,9 @@ export function initAI() {
   let typewriterInterval = null;
   const sageAudio = typeof Audio !== 'undefined' ? new Audio() : null;
   const SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
-  const GRACE_WAIT_MS = 2000;
-  const HELP_REPLY_TIMEOUT_MS = 3000;
-  const MIC_RESTART_DELAY_MS = 150;
+  const GRACE_WAIT_MS = 1500;
+  const HELP_REPLY_TIMEOUT_MS = 2800;
+  const MIC_RESTART_DELAY_MS = 120;
 
   const LOCALIZED_HELP_PROMPTS = {
     en: 'Do you need any other help?',
@@ -542,6 +543,22 @@ export function initAI() {
     hideOverlay();
   }
 
+  function exitSageSession() {
+    activeCommandToken++;
+    isSubmitting = false;
+    isSpeaking = false;
+    if (botIcon) botIcon.classList.remove('ai-processing', 'ai-speaking');
+    stopSpeechPlayback();
+    resetVoiceSession();
+    if (chatPanel) chatPanel.style.display = 'none';
+    if (bubbleMsg) bubbleMsg.style.display = 'none';
+    if (chatInput && document.activeElement === chatInput) chatInput.blur();
+  }
+
+  function shouldUseAudioCapture() {
+    return canRecordAudio() && (!SpeechRecognitionCtor || Boolean(window.hasMicPermissionError) || (sessionLanguage && sessionLanguage !== 'en'));
+  }
+
   function activateListeningMode(durationMs = 9000, promptText = 'Listening... speak your command') {
     clearConversationTimers();
     stopAudioCapture({ discard: true });
@@ -551,7 +568,7 @@ export function initAI() {
     if (micBtn) micBtn.style.color = 'var(--success-color)';
     showOverlay(promptText, 'listening');
 
-    if (canRecordAudio()) {
+    if (shouldUseAudioCapture()) {
       startActiveAudioCapture({
         maxWaitForSpeechMs: durationMs,
         onSpeechDetected: () => {
@@ -572,6 +589,7 @@ export function initAI() {
       return;
     }
 
+    scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
     manualVoiceTimeout = setTimeout(() => {
       resetVoiceSession();
     }, durationMs);
@@ -631,7 +649,7 @@ export function initAI() {
       }
     };
 
-    if (canRecordAudio()) {
+    if (shouldUseAudioCapture()) {
       startActiveAudioCapture({
         maxWaitForSpeechMs: HELP_REPLY_TIMEOUT_MS,
         onSpeechDetected: () => {
@@ -675,7 +693,7 @@ export function initAI() {
       speakContent(helpPrompt, { mode: 'help_prompt', followUp: false, isVoice: true, language: sessionLanguage });
     };
 
-    if (canRecordAudio()) {
+    if (shouldUseAudioCapture()) {
       startActiveAudioCapture({
         maxWaitForSpeechMs: GRACE_WAIT_MS,
         onSpeechDetected: () => {
@@ -709,8 +727,23 @@ export function initAI() {
     };
   }
   if (closeChat) {
-    closeChat.onclick = () => { chatPanel.style.display = 'none'; };
+    closeChat.onclick = () => {
+      exitSageSession();
+      scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+    };
   }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const panelOpen = chatPanel && chatPanel.style.display === 'flex';
+    const overlayOpen = siriOverlay && siriOverlay.classList.contains('active');
+    const voiceActive = manualVoice || wakeWordTriggered || isSpeaking || isSubmitting || isAudioRecording || conversationPhase !== 'idle';
+    if (panelOpen || overlayOpen || voiceActive) {
+      e.preventDefault();
+      exitSageSession();
+      scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
+    }
+  });
 
   if (clearChatBtn) {
     clearChatBtn.onclick = () => {
@@ -911,8 +944,8 @@ export function initAI() {
             activateListeningMode();
           }
         } else if (command.length > 0) {
-          // Auto-submit after 1.3s of silence for browsers where isFinal lags
-          speechTimeout = setTimeout(() => submitVoiceCommand(command), 1300);
+          // Auto-submit quickly once speech pauses for browsers where isFinal lags
+          speechTimeout = setTimeout(() => submitVoiceCommand(command), 600);
         }
       }
     };
@@ -974,7 +1007,7 @@ export function initAI() {
         activateListeningMode();
         playBeep();
         showToast('Listening... speak your command!', 'success');
-        if (!canRecordAudio() && !isListening) {
+        if (!shouldUseAudioCapture() && !isListening) {
           safeStartRecognition(true);
         }
       };
@@ -1041,6 +1074,7 @@ export function initAI() {
   }
 
   async function processCommand(commandText, fromVoice, audioOptions = null) {
+    const myCommandToken = ++activeCommandToken;
     isSubmitting = true;
     isVoiceSession = Boolean(fromVoice);
 
@@ -1062,7 +1096,7 @@ export function initAI() {
         });
       }
 
-      const wantVoice = Boolean(fromVoice || !voiceMuted);
+      const wantVoice = false;
       const preferredVoice = localStorage.getItem('ai_preferred_voice') || 'en-US-EmmaMultilingualNeural';
       const res = hasAudioPayload
         ? await api.sendAiCommand('', requestHistory, {
@@ -1078,6 +1112,9 @@ export function initAI() {
 
       document.getElementById(loadingId)?.remove();
       if (botIcon) botIcon.classList.remove('ai-processing');
+      if (myCommandToken !== activeCommandToken) {
+        return;
+      }
 
       if (res.success && res.data) {
         if (res.data.emptyAudio) {
@@ -1144,25 +1181,17 @@ export function initAI() {
         }
 
         if (aiMessage) {
+          appendChatMessage('assistant', aiMessage);
           if (fromVoice || !voiceMuted) {
-            let chatAppended = false;
-            const revealChatOnce = () => {
-              if (chatAppended) return;
-              chatAppended = true;
-              appendChatMessage('assistant', aiMessage);
-            };
-            // Reveal overlay text & chat synchronously when audio playback actually starts
             speakContent(aiMessage, {
               mode: isFarewell ? 'farewell' : 'response',
               followUp: !hasEditFitness && !isFarewell,
               isVoice: Boolean(fromVoice),
               language: sessionLanguage,
               audioBase64: ttsAudioBase64 || null,
-              audioMimeType: ttsMimeType || 'audio/mpeg',
-              onStart: revealChatOnce
+              audioMimeType: ttsMimeType || 'audio/mpeg'
             });
           } else {
-            appendChatMessage('assistant', aiMessage);
             if (isFarewell) {
               resetVoiceSession();
             } else if (fromVoice) {
@@ -1178,6 +1207,7 @@ export function initAI() {
         }
 
         for (const item of actionList) {
+          if (myCommandToken !== activeCommandToken) break;
           await executeAction(item.action, item.payload || {}, Boolean(fromVoice));
         }
       } else {
@@ -1376,6 +1406,8 @@ export function initAI() {
     const speechToken = activeSpeechToken;
     conversationPhase = mode === 'help_prompt' ? 'asking_help' : (mode === 'farewell' ? 'farewell' : 'speaking');
     isSpeaking = true;
+    // Display the response right away so the UI feels instantaneous while voice streams
+    triggerStartDisplay(0);
 
     const speakWithBrowserFallback = () => {
       if (speechToken !== activeSpeechToken || finished) return;
@@ -1460,7 +1492,10 @@ export function initAI() {
       }
 
       if (typeof api.synthesizeSpeech === 'function') {
-        api.synthesizeSpeech(cleanText, language, preferredVoice)
+        Promise.race([
+          api.synthesizeSpeech(cleanText, language, preferredVoice),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('TTS client timeout')), 1600))
+        ])
           .then((blob) => playBlobOnSageAudio(blob))
           .catch(() => speakWithBrowserFallback());
         return;

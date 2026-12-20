@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { showToast, customConfirm } from '../components/ui.js';
 
 let masonryInstance = null;
+let masonryTimer = null;
 const colors = ['#1E293B', '#1D4ED8', '#047857', '#B45309', '#B91C1C', '#6D28D9'];
 const LEGACY_COLOR_MAP = {
   '#3B82F6': '#1D4ED8',
@@ -10,6 +11,32 @@ const LEGACY_COLOR_MAP = {
   '#EF4444': '#B91C1C',
   '#8B5CF6': '#6D28D9'
 };
+
+function layoutNotesGrid() {
+  const notesSection = document.getElementById('module-notes');
+  const grid = document.getElementById('notes-grid');
+  if (!grid || !notesSection?.classList.contains('active')) return;
+
+  if (masonryInstance) {
+    masonryInstance.destroy();
+    masonryInstance = null;
+  }
+
+  document.querySelectorAll('.note-content').forEach(txt => {
+    txt.style.height = 'auto';
+    txt.style.height = Math.max(100, txt.scrollHeight) + 'px';
+  });
+
+  if (typeof window.Masonry === 'function' && grid.querySelector('.note-item')) {
+    const isNarrow = window.innerWidth <= 480;
+    masonryInstance = new window.Masonry(grid, {
+      itemSelector: '.note-item',
+      columnWidth: isNarrow ? '.note-item' : 320,
+      fitWidth: !isNarrow
+    });
+    masonryInstance.layout();
+  }
+}
 
 export async function initNotes() {
   const container = document.getElementById('module-notes');
@@ -35,6 +62,7 @@ export async function initNotes() {
 
   if (!window._notesAiListenerAdded) {
     window.addEventListener('ai_refresh_notes', loadNotes);
+    window.addEventListener('notes_visible', layoutNotesGrid);
     window._notesAiListenerAdded = true;
   }
 }
@@ -120,8 +148,14 @@ async function loadNotes() {
 
         div.querySelector('.btn-pin').onclick = async () => {
           clearTimeout(typingTimer);
+          const newTitle = titleInput.value.trim() || 'Untitled';
+          const newContent = contentInput.value.trim() || ' ';
           try {
-            await api.updateNote(note._id, { isPinned: !note.isPinned });
+            await api.updateNote(note._id, {
+              title: newTitle,
+              content: newContent,
+              isPinned: !note.isPinned
+            });
             await loadNotes();
           } catch (err) {
             showToast(err.message || 'Failed to pin note', 'error');
@@ -156,20 +190,10 @@ async function loadNotes() {
         grid.appendChild(div);
       });
 
-      if (typeof window.Masonry === 'function') {
-        setTimeout(() => {
-          masonryInstance = new window.Masonry(grid, {
-            itemSelector: '.note-item',
-            columnWidth: 320,
-            fitWidth: true
-          });
-
-          document.querySelectorAll('.note-content').forEach(txt => {
-            txt.style.height = txt.scrollHeight + 'px';
-          });
-          masonryInstance.layout();
-        }, 100);
-      }
+      clearTimeout(masonryTimer);
+      masonryTimer = setTimeout(layoutNotesGrid, 100);
+    } else {
+      showToast(res.message || 'Failed to load notes', 'error');
     }
   } catch (error) {
     showToast(error.message, 'error');

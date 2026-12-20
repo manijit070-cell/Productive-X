@@ -13,10 +13,17 @@ function getGeminiClient() {
   return new GoogleGenAI({ apiKey });
 }
 
-/** Strips optional markdown code fences and parses a JSON response string. */
+/** Strips optional thinking tags/markdown code fences and parses a JSON response object. */
 function parseGeminiJson(text) {
-  const cleaned = String(text || '').replace(/```json/gi, '').replace(/```/g, '').trim();
-  return JSON.parse(cleaned);
+  const withoutThink = String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const cleaned = withoutThink.replace(/```json/gi, '').replace(/```/g, '').trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (_) {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) return JSON.parse(match[0]);
+    throw new SyntaxError('Invalid JSON response from Gemini');
+  }
 }
 
 module.exports = {

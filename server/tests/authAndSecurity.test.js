@@ -259,6 +259,32 @@ test('authController enforces account availability for login vs register OTP and
     assert.equal(otps.length, 1);
     assert.equal(otps[0].purpose, 'login');
   }
+
+  // 9. Explicit 5-minute OTP expiry check rejects stale OTPs before DB TTL sweep
+  {
+    otps = [{
+      _id: 'stale_1',
+      email: 'alice@gmail.com',
+      otp: '999999',
+      purpose: 'login',
+      attempts: 0,
+      createdAt: new Date(Date.now() - 6 * 60 * 1000)
+    }];
+    const req = { body: { email: 'alice@gmail.com', otp: '999999', purpose: 'login' } };
+    const res = createMockRes();
+    await authController.verifyOtp(req, res);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.message, /expired/i);
+    assert.equal(otps.length, 0);
+  }
+
+  // 10. Missing req.body returns 400 instead of TypeError 500
+  {
+    const req = {};
+    const res = createMockRes();
+    await authController.loginUser(req, res);
+    assert.equal(res.statusCode, 400);
+  }
 });
 
 test('server.js imports cleanly without GEMINI_API_KEY or MONGO_URI', () => {
@@ -287,7 +313,7 @@ test('server handles static root, malformed JSON, and Express 5 NoSQL sanitizati
     const rootRes = await fetch(`http://127.0.0.1:${port}/`);
     assert.equal(rootRes.status, 200);
     const html = await rootRes.text();
-    assert.match(html, /Productive X/i);
+    assert.match(html, /Productive-?X/i);
 
     // 2. Malformed JSON returns JSON 400 instead of HTML stack trace
     const badJsonRes = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
