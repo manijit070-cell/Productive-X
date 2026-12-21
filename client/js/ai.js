@@ -53,6 +53,7 @@ export function initAI() {
   let sharedAudioCtx = null;
   const ttsBlobCache = new Map();
   let restartTimeout = null;
+  let recognitionStartGuard = null;
   let typewriterInterval = null;
   const sageAudio = typeof Audio !== 'undefined' ? new Audio() : null;
   const SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
@@ -605,6 +606,12 @@ export function initAI() {
     }
     lastStartHadGesture = Boolean(withGesture || hasUserGesture);
     isRecognitionStarting = true;
+    clearTimeout(recognitionStartGuard);
+    recognitionStartGuard = setTimeout(() => {
+      if (isRecognitionStarting && !isListening) {
+        isRecognitionStarting = false;
+      }
+    }, 2000);
     try {
       if (!recognition) initSpeechEngine();
       recognition.start();
@@ -615,6 +622,7 @@ export function initAI() {
         recognition.start();
         return true;
       } catch (_) {
+        clearTimeout(recognitionStartGuard);
         isRecognitionStarting = false;
         return false;
       }
@@ -884,6 +892,7 @@ export function initAI() {
     recognition.lang = 'en-US';
 
     recognition.onstart = () => {
+      clearTimeout(recognitionStartGuard);
       isListening = true;
       isRecognitionStarting = false;
       micStartedOnce = true;
@@ -909,9 +918,13 @@ export function initAI() {
       transcript = transcript.trim();
       if (!transcript) return;
 
-      const hasLeadingWake = /^(?:(?:hey|hi|ok|okay|hello|yo)\s+)?(sage|saige|seige|sedge|sayge)\b|^(?:hey|hi|ok|okay)\s+(say|page|stage|cage|gauge)\b/i.test(transcript);
+      const detected = detectWakeWord(transcript);
+      const hasLeadingWake = detected.matched && (
+        /^(?:(?:um|uh|ah|so)\s+)?(?:(?:hey|hi|ok|okay|hello|yo|a)\s+)?(?:sage|saige|seige|sedge|sayge|saj|saje|saij)\b/i.test(transcript) ||
+        /^(?:(?:um|uh|ah|so)\s+)?(?:hey|hi|ok|okay|hello|yo)\s+(?:say|page|stage|cage|gauge|save|serge|said)\b/i.test(transcript)
+      );
       const wakeResult = !manualVoice || hasLeadingWake
-        ? detectWakeWord(transcript)
+        ? detected
         : { matched: false, wakeWord: null, command: transcript };
 
       if (wakeResult.matched && (wakeWordEnabled || manualVoice)) {
@@ -944,14 +957,18 @@ export function initAI() {
             activateListeningMode();
           }
         } else if (command.length > 0) {
-          // Auto-submit quickly once speech pauses for browsers where isFinal lags
-          speechTimeout = setTimeout(() => submitVoiceCommand(command), 600);
+          // Wait slightly longer for 1-word prefixes so multi-word commands aren't cut off mid-breath
+          const pauseMs = command.split(/\s+/).length <= 1 ? 1100 : 850;
+          speechTimeout = setTimeout(() => submitVoiceCommand(command), pauseMs);
         }
       }
     };
 
+    let lastRecError = '';
     recognition.onerror = (event) => {
+      clearTimeout(recognitionStartGuard);
       isRecognitionStarting = false;
+      lastRecError = event.error || '';
       if (event.error !== 'aborted' && event.error !== 'no-speech') {
         console.error('Speech recognition error:', event.error);
       }
@@ -968,6 +985,7 @@ export function initAI() {
     };
 
     recognition.onend = () => {
+      clearTimeout(recognitionStartGuard);
       isListening = false;
       isRecognitionStarting = false;
       if (botIcon) botIcon.style.boxShadow = '';
@@ -975,7 +993,7 @@ export function initAI() {
         micBtn.style.color = 'var(--text-muted)';
       }
 
-      if (isSpeaking || isSubmitting || conversationPhase === 'speaking' || conversationPhase === 'asking_help' || conversationPhase === 'farewell') {
+      if (isSpeaking || isSubmitting || isAudioRecording || conversationPhase === 'speaking' || conversationPhase === 'asking_help' || conversationPhase === 'farewell') {
         return;
       }
 
@@ -987,8 +1005,9 @@ export function initAI() {
         // Re-open mic right away to capture follow-up without repeating wake word
         scheduleRecognitionRestart(MIC_RESTART_DELAY_MS);
       } else {
-        scheduleRecognitionRestart(450);
+        scheduleRecognitionRestart(lastRecError === 'network' ? 1500 : 300);
       }
+      lastRecError = '';
     };
   }
 
@@ -1043,12 +1062,12 @@ export function initAI() {
       }
     }
 
-    // Watchdog pacemaker
+    // Watchdog pacemaker: keeps background wake-word mic alive if recognition drops silently
     setInterval(() => {
-      if (wakeWordEnabled && (micStartedOnce || hasUserGesture) && !isListening && !isSpeaking && !isSubmitting && !window.hasMicPermissionError) {
+      if (wakeWordEnabled && (micStartedOnce || hasUserGesture) && !isListening && !isRecognitionStarting && !isSpeaking && !isSubmitting && !isAudioRecording && !window.hasMicPermissionError) {
         scheduleRecognitionRestart(100);
       }
-    }, 5000);
+    }, 2500);
   } else {
     console.warn('Speech recognition not supported in this browser.');
     if (micBtn) micBtn.style.display = 'none';
@@ -1149,7 +1168,8 @@ export function initAI() {
         }
 
         if (res.data.language) {
-          sessionLanguage = String(res.data.language).toLowerCase().split('-')[0] || 'en';
+          const langCode = String(res.data.language).toLowerCase().split('-')[0];
+          sessionLanguage = (langCode && langCode !== 'und' && langCode !== 'unknown') ? langCode : 'en';
         }
 
         const { action, payload, actions, message, endSession, ttsAudioBase64, ttsMimeType } = res.data;
@@ -1222,8 +1242,8 @@ export function initAI() {
       resetVoiceSession();
     } finally {
       isSubmitting = false;
-      if (!isSpeaking && conversationPhase === 'idle') {
-        scheduleRecognitionRestart(500);
+      if (!isSpeaking && !isAudioRecording) {
+        scheduleRecognitionRestart(conversationPhase === 'idle' ? 350 : MIC_RESTART_DELAY_MS);
       }
     }
   }
@@ -1420,13 +1440,28 @@ export function initAI() {
       const langCode = String(language || 'en').toLowerCase().split('-')[0];
       currentUtterance.lang = langCode === 'en' ? 'en-US' : langCode;
 
+      let utteranceStarted = false;
+      const startWatchdog = setTimeout(() => {
+        if (!utteranceStarted && speechToken === activeSpeechToken && !finished) {
+          finishSpeaking();
+        }
+      }, 1500);
+
       currentUtterance.onstart = () => {
+        utteranceStarted = true;
+        clearTimeout(startWatchdog);
         isSpeaking = true;
         if (botIcon) botIcon.classList.add('ai-speaking');
         triggerStartDisplay(0);
       };
-      currentUtterance.onend = finishSpeaking;
-      currentUtterance.onerror = finishSpeaking;
+      currentUtterance.onend = () => {
+        clearTimeout(startWatchdog);
+        finishSpeaking();
+      };
+      currentUtterance.onerror = () => {
+        clearTimeout(startWatchdog);
+        finishSpeaking();
+      };
 
       clearTimeout(speechSafetyTimeout);
       speechSafetyTimeout = setTimeout(finishSpeaking, Math.max(8000, cleanText.length * 90 + 3000));
@@ -1446,6 +1481,7 @@ export function initAI() {
         if (selected) currentUtterance.voice = selected;
       }
 
+      try { window.speechSynthesis.resume(); } catch (_) {}
       window.speechSynthesis.speak(currentUtterance);
     };
 

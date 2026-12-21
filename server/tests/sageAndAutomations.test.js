@@ -33,13 +33,18 @@ test('detectWakeWord detects Sage variants accurately without substring false po
   assert.equal(res.matched, true);
   assert.equal(res.command, 'open expenses');
 
-  // Negative checks: common words containing "say" or "sage" substrings must NOT trigger
+  res = detectWakeWord('Hey stage open tasks');
+  assert.equal(res.matched, true);
+  assert.equal(res.command, 'open tasks');
+
+  // Negative checks: common words containing "say", "sage", or bare "page"/"stage" must NOT trigger
   for (const phrase of [
     'today was a good day',
     'yesterday I finished work',
     'send a message to the team',
     'always stay focused',
-    'okay let us continue'
+    'okay let us continue',
+    'open the tasks page'
   ]) {
     const neg = detectWakeWord(phrase);
     assert.equal(neg.matched, false, `Expected no wake match for: "${phrase}"`);

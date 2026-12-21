@@ -1,4 +1,4 @@
-const WAKE_WORD_REGEX = /\b(?:(?:hey|hi|ok|okay|hello|yo)\s+)?(sage|saige|seige|sedge|sayge|page|stage|cage|gauge)\b|\b(?:hey|hi|ok|okay)\s+(say)\b/i;
+const WAKE_WORD_REGEX = /\b(?:(?:hey|hi|ok|okay|hello|yo|a)\s+)?(sage|saige|seige|sedge|sayge|saj|saje|saij)\b|\b(?:hey|hi|ok|okay|hello|yo)\s+(say|page|stage|cage|gauge|save|serge|said)\b/i;
 
 const CANCEL_COMMAND_REGEX = /^(?:stop\s+listening|go\s+to\s+sleep|never\s*mind|cancel|dismiss|sleep|quiet|stop)$/i;
 
