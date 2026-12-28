@@ -1,4 +1,4 @@
-const API_URL = '/api';
+import { getApiBaseUrl } from './capacitor-bridge.js';
 
 class ApiService {
   constructor() {
@@ -33,7 +33,7 @@ class ApiService {
       options.body = JSON.stringify(data);
     }
 
-    const response = await fetch(`${API_URL}${endpoint}`, options);
+    const response = await fetch(`${getApiBaseUrl()}${endpoint}`, options);
     const contentType = response.headers.get('content-type') || '';
     let result = {};
 
@@ -48,7 +48,7 @@ class ApiService {
       if (response.status === 401 && redirectOn401 && !endpoint.startsWith('/auth/login')) {
         this.setToken(null);
         if (!window.location.pathname.endsWith('/index.html') && window.location.pathname !== '/') {
-          window.location.href = '/index.html';
+          window.location.href = 'index.html';
         }
       }
       throw new Error(result.message || 'Something went wrong');
@@ -125,7 +125,7 @@ class ApiService {
     return this.request('/ai/voices', 'GET');
   }
   async synthesizeSpeech(text, language = null, voice = null) {
-    const response = await fetch(`${API_URL}/ai/tts`, {
+    const response = await fetch(`${getApiBaseUrl()}/ai/tts`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ text, language, voice })

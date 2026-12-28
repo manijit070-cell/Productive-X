@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { showToast, customPrompt, customConfirm, escapeHtml } from '../components/ui.js';
+import { showToast, customConfirm, openGoalModal, escapeHtml } from '../components/ui.js';
 import { triggerAutomationEvent } from './automations.js';
 
 function triggerGoalConfetti() {
@@ -21,15 +21,9 @@ export async function initGoals() {
   await loadGoals();
 
   document.getElementById('btn-add-goal').onclick = async () => {
-    const title = await customPrompt('Enter goal title:');
-    if (!title || !title.trim()) return;
-    const deadline = await customPrompt('Enter deadline (YYYY-MM-DD):', new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]);
-    if (!deadline) return;
-    if (isNaN(Date.parse(deadline))) {
-      showToast('Please enter a valid date (YYYY-MM-DD)', 'error');
-      return;
-    }
-    api.createGoal({ title: title.trim(), deadline }).then(() => {
+    const goal = await openGoalModal();
+    if (!goal) return;
+    api.createGoal(goal).then(() => {
       showToast('Goal added');
       loadGoals();
     }).catch(err => showToast(err.message, 'error'));

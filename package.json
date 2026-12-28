@@ -5,7 +5,13 @@
   "main": "index.js",
   "scripts": {
     "start": "node server/server.js",
-    "test": "node --test server/tests/*.test.js"
+    "test": "node --test server/tests/*.test.js",
+    "cap:sync": "npx cap sync",
+    "cap:android": "npx cap open android",
+    "cap:ios": "npx cap open ios",
+    "cap:build:android": "cd android && .\\gradlew.bat assembleDebug",
+    "cap:apk:debug": "npx cap sync android && cd android && .\\gradlew.bat assembleDebug",
+    "cap:apk:release": "npx cap sync android && cd android && .\\gradlew.bat assembleRelease"
   },
   "keywords": [],
   "author": "",
@@ -13,6 +19,12 @@
   "type": "commonjs",
   "dependencies": {
     "@andresaya/edge-tts": "^1.9.2",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/keyboard": "^9.0.0",
+    "@capacitor/splash-screen": "^9.0.3",
+    "@capacitor/status-bar": "^9.0.3",
     "@google/genai": "^2.13.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
@@ -24,5 +36,10 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.8.0",
     "nodemailer": "^10.0.13"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/ios": "^9.2.1"
   }
 }

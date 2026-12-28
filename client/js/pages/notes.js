@@ -1,8 +1,12 @@
 import { api } from '../api.js';
 import { showToast, customConfirm } from '../components/ui.js';
+import { triggerHaptic } from '../capacitor-bridge.js';
 
 let masonryInstance = null;
 let masonryTimer = null;
+let notesCache = [];
+let noteSearchQuery = '';
+let pinnedOnlyFilter = false;
 const colors = ['#1E293B', '#1D4ED8', '#047857', '#B45309', '#B91C1C', '#6D28D9'];
 const LEGACY_COLOR_MAP = {
   '#3B82F6': '#1D4ED8',
@@ -27,12 +31,11 @@ function layoutNotesGrid() {
     txt.style.height = Math.max(100, txt.scrollHeight) + 'px';
   });
 
-  if (typeof window.Masonry === 'function' && grid.querySelector('.note-item')) {
-    const isNarrow = window.innerWidth <= 480;
+  if (typeof window.Masonry === 'function' && grid.querySelector('.note-item') && window.innerWidth > 768) {
     masonryInstance = new window.Masonry(grid, {
       itemSelector: '.note-item',
-      columnWidth: isNarrow ? '.note-item' : 320,
-      fitWidth: !isNarrow
+      columnWidth: 320,
+      fitWidth: true
     });
     masonryInstance.layout();
   }
@@ -41,12 +44,33 @@ function layoutNotesGrid() {
 export async function initNotes() {
   const container = document.getElementById('module-notes');
   container.innerHTML = `
-    <div class="flex justify-between items-center" style="margin-bottom: 2rem;">
+    <div class="flex justify-between items-center" style="margin-bottom: 1.25rem;">
       <h2>Notes</h2>
       <button class="btn btn-primary" id="btn-add-note"><i class="fa-solid fa-plus"></i> New Note</button>
     </div>
+    <div class="px-toolbar-strip">
+      <div class="px-search-box">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input type="search" id="notes-search-input" placeholder="Search notes..." autocomplete="off">
+      </div>
+      <div class="px-chip-row">
+        <button type="button" class="px-filter-chip" id="notes-pinned-filter"><i class="fa-solid fa-thumbtack"></i> Pinned Only</button>
+      </div>
+    </div>
     <div id="notes-grid" style="width: 100%;"></div>
   `;
+
+  document.getElementById('notes-search-input').oninput = (e) => {
+    noteSearchQuery = e.target.value.trim().toLowerCase();
+    renderNotesGrid();
+  };
+
+  document.getElementById('notes-pinned-filter').onclick = (e) => {
+    triggerHaptic('selection');
+    pinnedOnlyFilter = !pinnedOnlyFilter;
+    e.currentTarget.classList.toggle('active', pinnedOnlyFilter);
+    renderNotesGrid();
+  };
 
   await loadNotes();
 
@@ -71,26 +95,47 @@ async function loadNotes() {
   try {
     const res = await api.getNotes();
     if (res.success) {
-      const grid = document.getElementById('notes-grid');
-      if (masonryInstance) {
-        masonryInstance.destroy();
-        masonryInstance = null;
-      }
-      grid.innerHTML = '';
+      notesCache = res.data || [];
+      renderNotesGrid();
+    } else {
+      showToast(res.message || 'Failed to load notes', 'error');
+    }
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
 
-      if (res.data.length === 0) {
-        grid.innerHTML = `
-          <div class="card glass empty-state-card" style="width: 100%;">
-            <div class="dash-empty-state" style="padding: 2.5rem 1rem;">
-              <i class="fa-solid fa-note-sticky"></i>
-              <p>No notes yet. Click <strong>New Note</strong> to capture ideas quickly.</p>
-            </div>
-          </div>
-        `;
-        return;
-      }
+function renderNotesGrid() {
+  const grid = document.getElementById('notes-grid');
+  if (!grid) return;
+  if (masonryInstance) {
+    masonryInstance.destroy();
+    masonryInstance = null;
+  }
+  grid.innerHTML = '';
 
-      res.data.forEach(note => {
+  const filtered = notesCache.filter(note => {
+    if (pinnedOnlyFilter && !note.isPinned) return false;
+    if (noteSearchQuery) {
+      const hay = `${note.title || ''} ${note.content || ''}`.toLowerCase();
+      if (!hay.includes(noteSearchQuery)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `
+      <div class="card glass empty-state-card" style="width: 100%;">
+        <div class="dash-empty-state" style="padding: 2.5rem 1rem;">
+          <i class="fa-solid fa-note-sticky"></i>
+          <p>${notesCache.length === 0 ? 'No notes yet. Click <strong>New Note</strong> to capture ideas quickly.' : 'No matching notes found.'}</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  filtered.forEach(note => {
         const div = document.createElement('div');
         div.className = 'note-item';
         const rawBg = note.colorLabel || '#1E293B';
@@ -192,10 +237,4 @@ async function loadNotes() {
 
       clearTimeout(masonryTimer);
       masonryTimer = setTimeout(layoutNotesGrid, 100);
-    } else {
-      showToast(res.message || 'Failed to load notes', 'error');
-    }
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
 }

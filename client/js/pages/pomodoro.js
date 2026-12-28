@@ -1,5 +1,6 @@
 import { customAlert, showToast } from '../components/ui.js';
 import { triggerAutomationEvent } from './automations.js';
+import { triggerHaptic } from '../capacitor-bridge.js';
 
 let timerInterval;
 let workMinutes = 25;
@@ -10,6 +11,83 @@ let endTimeMs = null;
 let isRunning = false;
 let mode = 'work'; // work or break
 let history = []; // { timestamp, duration }
+let ambientCtx = null;
+let ambientStopFn = null;
+let activeSound = 'off';
+
+function stopAmbientSound() {
+  if (ambientStopFn) {
+    try { ambientStopFn(); } catch (_) {}
+    ambientStopFn = null;
+  }
+  if (ambientCtx) {
+    try { ambientCtx.close(); } catch (_) {}
+    ambientCtx = null;
+  }
+}
+
+function startAmbientSound(type) {
+  stopAmbientSound();
+  activeSound = type;
+  if (type === 'off') return;
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    ambientCtx = new AudioCtx();
+    const ctx = ambientCtx;
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0.08;
+    masterGain.connect(ctx.destination);
+
+    if (type === 'alpha') {
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = 'sine';
+      osc2.type = 'sine';
+      osc1.frequency.value = 210;
+      osc2.frequency.value = 220; // 10Hz alpha binaural gentle hum
+      osc1.connect(masterGain);
+      osc2.connect(masterGain);
+      osc1.start();
+      osc2.start();
+      ambientStopFn = () => {
+        osc1.stop();
+        osc2.stop();
+      };
+    } else {
+      const bufferSize = ctx.sampleRate * 2;
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      let lastOut = 0.0;
+      for (let i = 0; i < bufferSize; i++) {
+        const white = Math.random() * 2 - 1;
+        if (type === 'brown') {
+          output[i] = (lastOut + (0.02 * white)) / 1.02;
+          lastOut = output[i];
+          output[i] *= 3.2;
+        } else {
+          // Soft filtered rain noise
+          output[i] = (lastOut + (0.08 * white)) / 1.08;
+          lastOut = output[i];
+          output[i] *= 1.6;
+        }
+      }
+      const whiteNoise = ctx.createBufferSource();
+      whiteNoise.buffer = noiseBuffer;
+      whiteNoise.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = type === 'rain' ? 1400 : 420;
+
+      whiteNoise.connect(filter);
+      filter.connect(masterGain);
+      whiteNoise.start(0);
+      ambientStopFn = () => whiteNoise.stop();
+    }
+  } catch (_) {}
+}
 
 export function initPomodoro() {
   loadSettings();
@@ -19,6 +97,38 @@ export function initPomodoro() {
   document.getElementById('pomodoro-start').onclick = toggleTimer;
   document.getElementById('pomodoro-reset').onclick = resetTimer;
   document.getElementById('pomodoro-mode').onclick = () => toggleMode(false);
+
+  document.querySelectorAll('.pomo-preset-btn').forEach(btn => {
+    btn.onclick = () => {
+      triggerHaptic('selection');
+      const mins = parseInt(btn.getAttribute('data-mins'), 10);
+      if (!mins) return;
+      workMinutes = mins;
+      activeSessionMinutes = mins;
+      mode = 'work';
+      clearInterval(timerInterval);
+      isRunning = false;
+      endTimeMs = null;
+      timeLeft = mins * 60;
+      document.getElementById('pomodoro-start').innerHTML = '<i class="fa-solid fa-play"></i> Start';
+      document.getElementById('pomodoro-mode').innerHTML = 'Switch to Break';
+      document.getElementById('pomodoro-mode-text').textContent = 'Focus Session';
+      const circle = document.getElementById('pomodoro-circle');
+      if (circle) circle.style.stroke = 'var(--primary-color)';
+      document.querySelectorAll('.pomo-preset-btn').forEach(b => b.classList.toggle('active', b === btn));
+      saveSettings();
+      updateDisplay();
+    };
+  });
+
+  document.querySelectorAll('#pomo-sound-chips .px-filter-chip').forEach(chip => {
+    chip.onclick = () => {
+      triggerHaptic('selection');
+      const sound = chip.getAttribute('data-sound');
+      document.querySelectorAll('#pomo-sound-chips .px-filter-chip').forEach(c => c.classList.toggle('active', c === chip));
+      startAmbientSound(sound);
+    };
+  });
 
   if (!window._pomodoroListenersAdded) {
     window.addEventListener('ai_start_pomodoro', (e) => {
@@ -143,6 +253,7 @@ function recordSession() {
 
 function toggleTimer() {
   const btn = document.getElementById('pomodoro-start');
+  triggerHaptic('light');
   if (isRunning) {
     clearInterval(timerInterval);
     endTimeMs = null;
@@ -151,12 +262,16 @@ function toggleTimer() {
     endTimeMs = Date.now() + timeLeft * 1000;
     timerInterval = setInterval(tick, 500);
     btn.innerHTML = '<i class="fa-solid fa-pause"></i> Pause';
+    if (activeSound !== 'off' && !ambientCtx) {
+      startAmbientSound(activeSound);
+    }
   }
   isRunning = !isRunning;
 }
 
 function resetTimer() {
   clearInterval(timerInterval);
+  stopAmbientSound();
   if (isRunning || timeLeft < (mode === 'work' ? activeSessionMinutes * 60 : breakMinutes * 60)) {
     recordSession();
   }

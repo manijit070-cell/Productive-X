@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { showToast, customPrompt } from '../components/ui.js';
+import { showToast, openTaskModal, openExpenseModal, openGoalModal, openHabitModal } from '../components/ui.js';
 import { MotionKit } from '../animations.js';
 import { triggerAutomationEvent } from './automations.js';
 
@@ -528,10 +528,10 @@ function setupDashboardActions() {
   const btnQuickTask = document.getElementById('dash-quick-task-btn');
   window.triggerQuickTask = async () => {
     MotionKit.springBounce(btnQuickTask);
-    const title = await customPrompt('Create a new task:', 'e.g. Finish client presentation');
-    if (title && title.trim()) {
+    const taskData = await openTaskModal();
+    if (taskData) {
       try {
-        await api.createTask({ title: title.trim(), status: 'To Do', priority: 'Medium' });
+        await api.createTask(taskData);
         showToast('Task added to your queue ✨');
         window.dispatchEvent(new Event('ai_refresh_tasks'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
@@ -547,25 +547,20 @@ function setupDashboardActions() {
   if (btnQuickExpense) {
     btnQuickExpense.onclick = async () => {
       MotionKit.springBounce(btnQuickExpense);
-      const category = await customPrompt('Expense category / description:', 'e.g. Coffee & breakfast');
-      if (!category || !category.trim()) return;
-      const amtStr = await customPrompt('Amount (₹):', '150');
-      if (amtStr === null) return;
-      const amount = parseFloat(amtStr);
-      if (isNaN(amount) || amount <= 0) {
-        showToast('Please enter a valid positive amount', 'error');
-        return;
-      }
+      const entry = await openExpenseModal('Expense');
+      if (!entry) return;
 
       try {
         await api.createExpense({
-          category: category.trim(),
-          description: category.trim(),
-          amount,
-          type: 'Expense'
+          category: entry.category,
+          description: entry.category,
+          amount: entry.amount,
+          type: entry.type
         });
-        showToast('Expense recorded successfully 💳');
-        triggerAutomationEvent('expense_added', { amount, category: category.trim() });
+        showToast(`${entry.type} recorded successfully 💳`);
+        if (entry.type === 'Expense') {
+          triggerAutomationEvent('expense_added', { amount: entry.amount, category: entry.category });
+        }
         window.dispatchEvent(new Event('ai_refresh_expenses'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));
       } catch (err) {
@@ -622,16 +617,10 @@ function setupDashboardActions() {
 
   // Quick Goal Trigger
   window.triggerQuickGoal = async () => {
-    const title = await customPrompt('Milestone or Goal title:', 'e.g. Read 5 chapters');
-    if (!title || !title.trim()) return;
-    const deadline = await customPrompt('Target deadline (YYYY-MM-DD):', new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]);
-    if (!deadline) return;
-    if (isNaN(Date.parse(deadline))) {
-      showToast('Please enter a valid date (YYYY-MM-DD)', 'error');
-      return;
-    }
+    const goal = await openGoalModal();
+    if (!goal) return;
     try {
-      await api.createGoal({ title: title.trim(), deadline, progress: 0 });
+      await api.createGoal(goal);
       showToast('Milestone set! Let\'s crush it 🎯');
       window.dispatchEvent(new Event('ai_refresh_goals'));
       window.dispatchEvent(new Event('ai_refresh_dashboard'));
@@ -642,10 +631,10 @@ function setupDashboardActions() {
 
   // Quick Habit Trigger
   window.triggerQuickHabit = async () => {
-    const name = await customPrompt('New daily habit:', 'e.g. Drink 2L water');
-    if (name && name.trim()) {
+    const name = await openHabitModal();
+    if (name) {
       try {
-        await api.createHabit({ name: name.trim() });
+        await api.createHabit({ name });
         showToast('Habit tracker started! 🌟');
         window.dispatchEvent(new Event('ai_refresh_habits'));
         window.dispatchEvent(new Event('ai_refresh_dashboard'));

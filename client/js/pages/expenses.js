@@ -1,9 +1,12 @@
 import { api } from '../api.js';
-import { showToast, customPrompt, customConfirm, escapeHtml } from '../components/ui.js';
+import { showToast, customPrompt, customConfirm, openExpenseModal, escapeHtml } from '../components/ui.js';
 import { triggerAutomationEvent } from './automations.js';
+import { triggerHaptic } from '../capacitor-bridge.js';
 
 let expenseChart = null;
 let allExpenses = [];
+let expenseSearch = '';
+let expenseTypeFilter = 'All';
 
 export async function initExpenses() {
   const container = document.getElementById('module-expenses');
@@ -32,6 +35,31 @@ export async function initExpenses() {
       <div class="card glass text-center">
         <h3 style="color: var(--primary-color)">Balance</h3>
         <h2 id="net-balance" class="tabular-num">₹0.00</h2>
+      </div>
+    </div>
+
+    <div class="card glass expense-budget-card" id="expense-budget-card">
+      <div class="flex justify-between items-center" style="gap: 0.5rem; flex-wrap: wrap;">
+        <span style="font-size: 0.88rem; font-weight: 600; color: var(--text-main);">
+          <i class="fa-solid fa-piggy-bank" style="color: var(--primary-color); margin-right: 6px;"></i>
+          Monthly Budget: <span id="expense-budget-text" class="tabular-num">₹0 / Not set</span>
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-set-budget">Set Limit</button>
+      </div>
+      <div class="expense-budget-track">
+        <div class="expense-budget-fill" id="expense-budget-fill" style="width: 0%;"></div>
+      </div>
+    </div>
+
+    <div class="px-toolbar-strip">
+      <div class="px-search-box">
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <input type="search" id="expense-search-input" placeholder="Search categories..." autocomplete="off">
+      </div>
+      <div class="px-chip-row" id="expense-type-chips">
+        <button type="button" class="px-filter-chip active" data-type="All">All</button>
+        <button type="button" class="px-filter-chip" data-type="Expense">Expenses</button>
+        <button type="button" class="px-filter-chip" data-type="Income">Income</button>
       </div>
     </div>
 
@@ -65,6 +93,32 @@ export async function initExpenses() {
   document.getElementById('btn-add-income').onclick = () => showAddModal('Income');
   document.getElementById('btn-add-expense').onclick = () => showAddModal('Expense');
   document.getElementById('expense-filter').onchange = renderExpenses;
+  document.getElementById('expense-search-input').oninput = (e) => {
+    expenseSearch = e.target.value.trim().toLowerCase();
+    renderExpenses();
+  };
+  document.querySelectorAll('#expense-type-chips .px-filter-chip').forEach(chip => {
+    chip.onclick = () => {
+      triggerHaptic('selection');
+      expenseTypeFilter = chip.getAttribute('data-type');
+      document.querySelectorAll('#expense-type-chips .px-filter-chip').forEach(c => c.classList.toggle('active', c === chip));
+      renderExpenses();
+    };
+  });
+  document.getElementById('btn-set-budget').onclick = async () => {
+    const current = localStorage.getItem('px_monthly_budget') || '';
+    const valStr = await customPrompt('Enter monthly spending limit (₹):', current || '15000');
+    if (valStr === null) return;
+    const val = parseFloat(valStr);
+    if (isNaN(val) || val < 0) {
+      showToast('Enter a valid amount (0 to clear)', 'error');
+      return;
+    }
+    if (val === 0) localStorage.removeItem('px_monthly_budget');
+    else localStorage.setItem('px_monthly_budget', String(val));
+    showToast(val === 0 ? 'Budget limit cleared' : `Monthly budget set to ₹${val.toLocaleString('en-IN')}`);
+    renderExpenses();
+  };
 
   if (!window._expensesAiListenerAdded) {
     window.addEventListener('ai_refresh_expenses', loadExpenses);
@@ -73,28 +127,19 @@ export async function initExpenses() {
 }
 
 async function showAddModal(type) {
-  const category = await customPrompt(`Enter category for ${type} (e.g. Salary, Groceries):`);
-  if (!category || !category.trim()) return;
-  const amountInput = await customPrompt('Enter amount:');
-  if (amountInput === null) return;
-  const amount = parseFloat(amountInput);
+  const entry = await openExpenseModal(type);
+  if (!entry) return;
 
-  if (isNaN(amount) || amount <= 0) {
-    showToast('Please enter a valid positive amount', 'error');
-    return;
-  }
-
-  const trimmedCategory = category.trim();
   const tempId = 'temp_' + Date.now();
-  const tempExpense = { _id: tempId, type, category: trimmedCategory, amount, date: new Date().toISOString(), _pending: true };
+  const tempExpense = { _id: tempId, type: entry.type, category: entry.category, amount: entry.amount, date: new Date().toISOString(), _pending: true };
   allExpenses.unshift(tempExpense);
   renderExpenses();
 
   try {
-    await api.createExpense({ type, category: trimmedCategory, amount });
+    await api.createExpense({ type: entry.type, category: entry.category, description: entry.category, amount: entry.amount });
     showToast('Transaction added');
-    if (type === 'Expense') {
-      triggerAutomationEvent('expense_added', { amount, category: trimmedCategory });
+    if (entry.type === 'Expense') {
+      triggerAutomationEvent('expense_added', { amount: entry.amount, category: entry.category });
     }
     await loadExpenses();
   } catch (err) {
@@ -122,6 +167,7 @@ function renderExpenses() {
 
   let income = 0;
   let expense = 0;
+  let monthlyExpenseTotal = 0;
   let renderedRows = 0;
   const categoryTotals = {};
 
@@ -131,12 +177,22 @@ function renderExpenses() {
 
   allExpenses.forEach(exp => {
     const expDate = new Date(exp.date);
+    const amt = Number(exp.amount) || 0;
+    if (exp.type !== 'Income' && expDate.getMonth() === currentMonth && expDate.getFullYear() === currentYear) {
+      monthlyExpenseTotal += amt;
+    }
+
     if (filter === 'month' && (expDate.getMonth() !== currentMonth || expDate.getFullYear() !== currentYear)) {
+      return;
+    }
+    if (expenseTypeFilter !== 'All' && exp.type !== expenseTypeFilter) {
+      return;
+    }
+    if (expenseSearch && !(exp.category || '').toLowerCase().includes(expenseSearch)) {
       return;
     }
 
     renderedRows++;
-    const amt = Number(exp.amount) || 0;
     if (exp.type === 'Income') income += amt;
     else {
       expense += amt;
@@ -194,6 +250,22 @@ function renderExpenses() {
   document.getElementById('total-income').textContent = `₹${income.toFixed(2)}`;
   document.getElementById('total-expense').textContent = `₹${expense.toFixed(2)}`;
   document.getElementById('net-balance').textContent = `₹${(income - expense).toFixed(2)}`;
+
+  const budgetVal = parseFloat(localStorage.getItem('px_monthly_budget') || '0');
+  const budgetText = document.getElementById('expense-budget-text');
+  const budgetFill = document.getElementById('expense-budget-fill');
+  if (budgetText && budgetFill) {
+    if (budgetVal > 0) {
+      const pct = Math.min(100, Math.round((monthlyExpenseTotal / budgetVal) * 100));
+      budgetText.textContent = `₹${monthlyExpenseTotal.toLocaleString('en-IN')} / ₹${budgetVal.toLocaleString('en-IN')} (${pct}%)`;
+      budgetFill.style.width = `${pct}%`;
+      budgetFill.className = `expense-budget-fill ${monthlyExpenseTotal > budgetVal ? 'over' : (pct >= 80 ? 'warn' : '')}`;
+    } else {
+      budgetText.textContent = `₹${monthlyExpenseTotal.toLocaleString('en-IN')} this month • No limit set`;
+      budgetFill.style.width = '0%';
+      budgetFill.className = 'expense-budget-fill';
+    }
+  }
 
   updateChart(categoryTotals);
 }

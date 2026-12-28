@@ -2,11 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#040712">
   <title>Productive X - Workspace</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   
   <!-- Framer Motion Engine for Web & UI Libraries -->
@@ -22,6 +25,7 @@
 
   <link rel="stylesheet" href="css/style.css?v=6">
   <link rel="stylesheet" href="css/components.css?v=6">
+  <link rel="stylesheet" href="css/mobile-liquid-glass.css?v=1">
   <style>
     /* Sidebar */
     .sidebar {
@@ -204,6 +208,14 @@
       <header class="navbar">
         <h2 id="page-title">Dashboard</h2>
         <div class="flex items-center gap-4">
+          <div class="header-quick-tools">
+            <button id="btn-quick-command" class="header-glass-btn" aria-label="Quick Search & Jump" title="Quick Search">
+              <i class="fa-solid fa-magnifying-glass"></i>
+            </button>
+            <button id="btn-quick-capture" class="header-glass-btn" aria-label="Quick Create" title="Quick Add">
+              <i class="fa-solid fa-plus"></i>
+            </button>
+          </div>
           <button id="theme-toggle-btn" class="btn btn-secondary" style="padding: 0.5rem; border-radius: 50%; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--card-border); background: var(--btn-secondary-bg); color: var(--text-main);">
             <i class="fa-solid fa-moon"></i>
           </button>
@@ -563,11 +575,28 @@
               </div>
             </div>
             
-            <div class="flex justify-center gap-2" style="margin-top: 1.75rem;">
+            <div class="pomo-presets-row" aria-label="Quick focus duration presets">
+              <button type="button" class="pomo-preset-btn" data-mins="15">15m Sprint</button>
+              <button type="button" class="pomo-preset-btn active" data-mins="25">25m Deep</button>
+              <button type="button" class="pomo-preset-btn" data-mins="45">45m Flow</button>
+              <button type="button" class="pomo-preset-btn" data-mins="60">60m Ultra</button>
+            </div>
+
+            <div class="flex justify-center gap-2" style="margin-top: 1.25rem;">
               <button class="btn btn-primary" id="pomodoro-start"><i class="fa-solid fa-play"></i> Start</button>
               <button class="btn btn-secondary" id="pomodoro-reset"><i class="fa-solid fa-rotate-right"></i> Reset</button>
             </div>
             <button class="btn btn-secondary" id="pomodoro-mode" style="margin-top: 0.85rem; width: 100%;">Switch to Break</button>
+
+            <div class="pomo-sound-bar" aria-label="Ambient focus soundscape">
+              <span class="pomo-sound-label"><i class="fa-solid fa-headphones"></i> Focus Sound</span>
+              <div class="px-chip-row" id="pomo-sound-chips">
+                <button type="button" class="px-filter-chip active" data-sound="off">Off</button>
+                <button type="button" class="px-filter-chip" data-sound="rain">Rain</button>
+                <button type="button" class="px-filter-chip" data-sound="brown">Brown Noise</button>
+                <button type="button" class="px-filter-chip" data-sound="alpha">Alpha Hum</button>
+              </div>
+            </div>
             
             <div style="margin-top: 2rem; border-top: 1px solid var(--card-border); padding-top: 1rem; text-align: left;">
               <div class="flex justify-between items-center" style="margin-bottom: 1rem;">
@@ -777,6 +806,20 @@
             </div>
             
             <hr style="border: 0; border-top: 1px solid var(--card-border); margin: 2rem 0;">
+            <h3 style="margin-bottom: 0.75rem;">Mobile &amp; App Server</h3>
+            <p style="font-size: 0.84rem; color: var(--text-muted); margin-bottom: 0.85rem;">
+              Configure the API endpoint used by mobile/Capacitor builds (leave default on web).
+            </p>
+            <div class="form-group">
+              <label class="form-label" for="api-server-url-input">API Server URL</label>
+              <div class="flex gap-2" style="flex-wrap: wrap;">
+                <input type="url" id="api-server-url-input" class="form-control" style="flex: 1 1 220px;" placeholder="https://productive-x-theta.vercel.app/api">
+                <button type="button" class="btn btn-secondary" id="btn-save-api-url">Save</button>
+                <button type="button" class="btn btn-secondary" id="btn-reset-api-url">Reset</button>
+              </div>
+            </div>
+
+            <hr style="border: 0; border-top: 1px solid var(--card-border); margin: 2rem 0;">
             <h3 style="margin-bottom: 1rem;">Data Management</h3>
             <div class="flex gap-2">
               <button class="btn btn-primary" id="btn-export-fitness"><i class="fa-solid fa-file-csv"></i> Export Fitness History</button>
@@ -886,57 +929,97 @@
     </div>
   </div>
 
-  <!-- Mobile Bottom Navigation -->
+  <!-- Mobile Floating Liquid Glass Bottom Tab Dock (All Tabs Switchable) -->
   <nav class="bottom-nav" id="bottom-nav" aria-label="Mobile navigation">
-    <div class="bottom-nav-item active" data-target="dashboard" role="button" tabindex="0">
-      <i class="fa-solid fa-chart-pie"></i>
-      <span>Dash</span>
+    <div class="bottom-nav-rail" id="bottom-nav-rail">
+      <div class="bottom-nav-item active" data-target="dashboard" role="button" tabindex="0">
+        <i class="fa-solid fa-house"></i>
+        <span>Home</span>
+      </div>
+      <div class="bottom-nav-item" data-target="tasks" role="button" tabindex="0">
+        <i class="fa-solid fa-circle-check"></i>
+        <span>Tasks</span>
+      </div>
+      <div class="bottom-nav-item" data-target="expenses" role="button" tabindex="0">
+        <i class="fa-solid fa-wallet"></i>
+        <span>Money</span>
+      </div>
+      <div class="bottom-nav-item" data-target="pomodoro" role="button" tabindex="0">
+        <i class="fa-solid fa-stopwatch"></i>
+        <span>Focus</span>
+      </div>
+      <div class="bottom-nav-item" data-target="fitness" role="button" tabindex="0">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+        <span>Sage</span>
+      </div>
+      <div class="bottom-nav-item" data-target="goals" role="button" tabindex="0">
+        <i class="fa-solid fa-bullseye"></i>
+        <span>Goals</span>
+      </div>
+      <div class="bottom-nav-item" data-target="habits" role="button" tabindex="0">
+        <i class="fa-solid fa-fire"></i>
+        <span>Habits</span>
+      </div>
+      <div class="bottom-nav-item" data-target="notes" role="button" tabindex="0">
+        <i class="fa-solid fa-note-sticky"></i>
+        <span>Notes</span>
+      </div>
+      <div class="bottom-nav-item" data-target="settings" role="button" tabindex="0">
+        <i class="fa-solid fa-gear"></i>
+        <span>Settings</span>
+      </div>
     </div>
-    <div class="bottom-nav-item" data-target="tasks" role="button" tabindex="0">
-      <i class="fa-solid fa-list-check"></i>
-      <span>Tasks</span>
-    </div>
-    <div class="bottom-nav-item" data-target="expenses" role="button" tabindex="0">
-      <i class="fa-solid fa-wallet"></i>
-      <span>Expense</span>
-    </div>
-    <div class="bottom-nav-item" data-target="fitness" role="button" tabindex="0">
-      <i class="fa-solid fa-dumbbell"></i>
-      <span>Sage</span>
-    </div>
-    <div class="bottom-nav-item" id="btn-mobile-more" role="button" tabindex="0">
-      <i class="fa-solid fa-ellipsis"></i>
-      <span>More</span>
-    </div>
+    <div class="bottom-nav-divider" aria-hidden="true"></div>
+    <button type="button" class="bottom-nav-more-btn" id="btn-mobile-more" aria-label="All tabs and quick actions">
+      <i class="fa-solid fa-grip"></i>
+    </button>
   </nav>
 
-  <!-- Mobile More Menu Modal -->
+  <!-- Mobile Control Center Sheet -->
   <div class="modal-overlay" id="mobile-more-modal">
-    <div class="modal-content" role="dialog" aria-modal="true" aria-label="More workspace modules" style="padding: 1.5rem; padding-bottom: 2rem;">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
-        <h3 style="margin: 0;">More</h3>
+    <div class="modal-content" role="dialog" aria-modal="true" aria-label="Workspace switcher and quick actions">
+      <div class="px-sheet-header">
+        <h3 class="px-sheet-title">Workspace</h3>
         <button type="button" class="btn-icon-ghost" id="btn-close-more" aria-label="Close menu"><i class="fa-solid fa-times"></i></button>
       </div>
+      <div class="px-choice-grid" style="margin-bottom: 1rem;">
+        <button type="button" class="px-choice-pill" id="more-quick-task"><i class="fa-solid fa-plus"></i> Task</button>
+        <button type="button" class="px-choice-pill" id="more-quick-expense"><i class="fa-solid fa-receipt"></i> Expense</button>
+        <button type="button" class="px-choice-pill" id="more-quick-note"><i class="fa-solid fa-pen"></i> Note</button>
+        <button type="button" class="px-choice-pill" id="more-quick-sage"><i class="fa-solid fa-robot"></i> Ask Sage</button>
+      </div>
       <div class="mobile-more-grid">
+        <div class="mobile-more-item" data-target="dashboard" role="button" tabindex="0">
+          <i class="fa-solid fa-house"></i> Home
+        </div>
+        <div class="mobile-more-item" data-target="tasks" role="button" tabindex="0">
+          <i class="fa-solid fa-circle-check"></i> Tasks
+        </div>
+        <div class="mobile-more-item" data-target="expenses" role="button" tabindex="0">
+          <i class="fa-solid fa-wallet"></i> Money
+        </div>
         <div class="mobile-more-item" data-target="pomodoro" role="button" tabindex="0">
-          <i class="fa-solid fa-clock"></i> Focus
+          <i class="fa-solid fa-stopwatch"></i> Focus
         </div>
         <div class="mobile-more-item" data-target="goals" role="button" tabindex="0">
           <i class="fa-solid fa-bullseye"></i> Goals
         </div>
         <div class="mobile-more-item" data-target="habits" role="button" tabindex="0">
-          <i class="fa-solid fa-calendar-check"></i> Habits
+          <i class="fa-solid fa-fire"></i> Habits
         </div>
         <div class="mobile-more-item" data-target="notes" role="button" tabindex="0">
-          <i class="fa-solid fa-sticky-note"></i> Notes
+          <i class="fa-solid fa-note-sticky"></i> Notes
+        </div>
+        <div class="mobile-more-item" data-target="fitness" role="button" tabindex="0">
+          <i class="fa-solid fa-wand-magic-sparkles"></i> Sage
         </div>
         <div class="mobile-more-item" data-target="settings" role="button" tabindex="0">
           <i class="fa-solid fa-gear"></i> Settings
         </div>
-        <div class="mobile-more-item text-danger" id="mobile-logout-btn" role="button" tabindex="0" style="color: var(--danger-color);">
-          <i class="fa-solid fa-right-from-bracket"></i> Logout
-        </div>
       </div>
+      <button type="button" class="btn btn-danger" id="mobile-logout-btn" style="width: 100%; margin-top: 1rem;">
+        <i class="fa-solid fa-right-from-bracket"></i> Sign Out
+      </button>
     </div>
   </div>
 

@@ -1,13 +1,39 @@
 import { api } from './api.js';
-import { showToast } from './components/ui.js';
+import { showToast, customPrompt } from './components/ui.js';
 import { MotionKit } from './animations.js';
+import {
+  initCapacitorBridge,
+  isNativeCapacitor,
+  getApiBaseUrl,
+  setApiBaseUrl
+} from './capacitor-bridge.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
+  initCapacitorBridge();
+
+  if (isNativeCapacitor()) {
+    const authCardEl = document.querySelector('.auth-card');
+    if (authCardEl && !document.getElementById('btn-cap-server-cfg')) {
+      const cfgBtn = document.createElement('button');
+      cfgBtn.type = 'button';
+      cfgBtn.id = 'btn-cap-server-cfg';
+      cfgBtn.className = 'btn-link';
+      cfgBtn.style.cssText = 'display:block; margin: 1rem auto 0; font-size: 0.78rem; color: var(--text-muted);';
+      cfgBtn.innerHTML = '<i class="fa-solid fa-server"></i> Configure Server URL';
+      cfgBtn.onclick = async () => {
+        const nextUrl = await customPrompt('API Server URL (e.g. https://productive-x-theta.vercel.app/api):', getApiBaseUrl());
+        if (nextUrl === null) return;
+        setApiBaseUrl(nextUrl);
+        showToast('Server URL updated');
+      };
+      authCardEl.appendChild(cfgBtn);
+    }
+  }
   if (api.token) {
     try {
       const profile = await api.getProfile({ redirectOn401: false });
       if (profile && profile.success) {
-        window.location.href = '/app.html';
+        window.location.href = 'app.html';
         return;
       }
     } catch (_) {
@@ -163,7 +189,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (res.success) {
         api.setToken(res.token);
         showToast('Login successful!');
-        window.location.href = '/app.html';
+        window.location.href = 'app.html';
       }
     } catch (error) {
       errorDiv.textContent = error.message || 'Invalid credentials.';
@@ -264,7 +290,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         btn.innerHTML = '<i class="fa-solid fa-check"></i> Success!';
         btn.classList.add('btn-success');
 
-        setTimeout(() => { window.location.href = '/app.html'; }, 700);
+        setTimeout(() => { window.location.href = 'app.html'; }, 700);
       }
     } catch (error) {
       errorDiv.textContent = error.message || 'Invalid or expired code.';

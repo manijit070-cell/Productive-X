@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { showToast, customPrompt, customConfirm, escapeHtml } from '../components/ui.js';
+import { showToast, customConfirm, openHabitModal, escapeHtml } from '../components/ui.js';
 import { triggerAutomationEvent } from './automations.js';
 
 export async function initHabits() {
@@ -15,9 +15,9 @@ export async function initHabits() {
   await loadHabits();
 
   document.getElementById('btn-add-habit').onclick = async () => {
-    const name = await customPrompt('Enter habit name:');
-    if (name && name.trim()) {
-      api.createHabit({ name: name.trim() }).then(() => {
+    const name = await openHabitModal();
+    if (name) {
+      api.createHabit({ name }).then(() => {
         showToast('Habit added');
         loadHabits();
       }).catch(err => showToast(err.message, 'error'));
